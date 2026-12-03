@@ -86,7 +86,7 @@ impl<'a> LogPageDiscovery<'a> {
     }
 
     fn internal_step(
-        &self,
+        &mut self,
     ) -> Result<Option<DiscoveredLogPage>, NvmeControllerError> {
         // The returned disc is owned by the iterator and is only valid until
         // the next step, so copy out what we need.
