@@ -136,7 +136,7 @@ impl ControllerInfo {
     }
 
     fn nvm_lba_fmt(&self, index: u32) -> Result<LbaFormat<'_>, NvmeInfoError> {
-        let mut lba: *const nvme_nvm_lba_fmt_t = std::ptr::null_mut();
+        let mut lba: *const nvme_nvm_lba_fmt_t = std::ptr::null();
         self.check_result(
             unsafe { nvme_ctrl_info_format(self.0, index, &mut lba) },
             || format!("failed to get lba fmt for index {index}"),
