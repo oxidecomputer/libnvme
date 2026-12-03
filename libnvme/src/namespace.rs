@@ -68,7 +68,7 @@ impl<'a> NamespaceDiscovery<'a> {
     fn internal_step(
         &mut self,
     ) -> Result<Option<Namespace<'a>>, NvmeControllerError> {
-        let mut nvme_ns_disc: *const nvme_ns_disc_t = std::ptr::null_mut();
+        let mut nvme_ns_disc: *const nvme_ns_disc_t = std::ptr::null();
         let state =
             unsafe { nvme_ns_discover_step(self.iter, &mut nvme_ns_disc) };
         match state {
@@ -94,7 +94,7 @@ impl<'a> NamespaceDiscovery<'a> {
                 .controller
                 .fatal_context("failed to iterate nvme namespaces")),
             invalid => unreachable!(
-                "invalid nvme controller iteration state ({invalid})",
+                "invalid nvme namespace iteration state ({invalid})",
             ),
         }
     }
@@ -155,7 +155,7 @@ impl Drop for NamespaceInfo {
 
 impl NamespaceInfo {
     pub fn current_format(&self) -> Result<LbaFormat<'_>, NvmeInfoError> {
-        let mut lba: *const nvme_nvm_lba_fmt_t = std::ptr::null_mut();
+        let mut lba: *const nvme_nvm_lba_fmt_t = std::ptr::null();
         self.check_result(
             unsafe { nvme_ns_info_curformat(self.0, &mut lba) },
             || "failed to get current format of NVMe namespace",
