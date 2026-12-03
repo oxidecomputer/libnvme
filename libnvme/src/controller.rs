@@ -166,7 +166,7 @@ impl<'a> ControllerDiscovery<'a> {
     }
 
     fn internal_step(&self) -> Result<Option<Controller<'a>>, NvmeError> {
-        let mut nvme_ctr_disc: *const nvme_ctrl_disc_t = std::ptr::null_mut();
+        let mut nvme_ctr_disc: *const nvme_ctrl_disc_t = std::ptr::null();
         let state =
             unsafe { nvme_ctrl_discover_step(self.iter, &mut nvme_ctr_disc) };
         match state {
