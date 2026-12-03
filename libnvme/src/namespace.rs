@@ -66,7 +66,7 @@ impl<'a> NamespaceDiscovery<'a> {
     }
 
     fn internal_step(
-        &self,
+        &mut self,
     ) -> Result<Option<Namespace<'a>>, NvmeControllerError> {
         let mut nvme_ns_disc: *const nvme_ns_disc_t = std::ptr::null_mut();
         let state =
