@@ -75,9 +75,9 @@ pub struct CriticalWarnings {
     pub reliability_degraded: bool,
     /// Media has been placed in read-only mode.
     pub read_only: bool,
-    /// Volatile memory backup device has failed. `None` if the controller
-    /// has no volatile write cache.
-    pub volatile_memory_backup_failed: Option<bool>,
+    /// Volatile memory backup device has failed. A controller can raise
+    /// this without advertising a volatile write cache.
+    pub volatile_memory_backup_failed: bool,
     /// Persistent Memory Region has become read-only or unreliable. `None`
     /// if the controller's NVMe version is before 1.4.
     pub persistent_memory_region_read_only: Option<bool>,
@@ -205,8 +205,6 @@ pub struct ThermalManagement {
 #[derive(Debug, Clone, Copy)]
 struct HealthContext {
     version: NvmeVersion,
-    /// Volatile write cache present.
-    vwc_present: bool,
     /// Warning Composite Temperature Threshold.
     wctemp: Option<Temperature>,
     /// Critical Composite Temperature Threshold.
@@ -217,7 +215,6 @@ impl HealthContext {
     fn new(info: &ControllerInfo) -> Self {
         Self {
             version: info.version(),
-            vwc_present: info.volatile_write_cache_present(),
             wctemp: info.warning_composite_temp(),
             cctemp: info.critical_composite_temp(),
         }
@@ -257,9 +254,7 @@ impl HealthLogPage {
                 temperature: cw.cw_temp() != 0,
                 reliability_degraded: cw.cw_reliab() != 0,
                 read_only: cw.cw_readonly() != 0,
-                volatile_memory_backup_failed: ctx
-                    .vwc_present
-                    .then_some(cw.cw_volatile() != 0),
+                volatile_memory_backup_failed: cw.cw_volatile() != 0,
                 persistent_memory_region_read_only: ctx
                     .at_least(1, 4)
                     .then_some(cw.cw_pmrro() != 0),
@@ -363,7 +358,6 @@ mod tests {
 
     const CTX: HealthContext = HealthContext {
         version: version(1, 4),
-        vwc_present: false,
         wctemp: Temperature::from_kelvin(343),
         cctemp: Temperature::from_kelvin(353),
     };
@@ -406,8 +400,6 @@ mod tests {
         );
         assert_eq!(h.warning_temperature_minutes, Some(0));
         assert!(h.thermal_management.is_some());
-        // No volatile write cache, so no volatile memory backup warning.
-        assert_eq!(h.critical_warnings.volatile_memory_backup_failed, None);
     }
 
     #[test]
@@ -421,12 +413,11 @@ mod tests {
     fn critical_warnings() {
         let mut log = micron_sample();
         log.hl_crit_warn = 0x7f;
-        let ctx =
-            HealthContext { version: version(2, 3), vwc_present: true, ..CTX };
+        let ctx = HealthContext { version: version(2, 3), ..CTX };
         let cw = HealthLogPage::init(log, &ctx).critical_warnings;
         assert!(cw.available_spare_low && cw.temperature && cw.read_only);
         assert!(cw.reliability_degraded);
-        assert_eq!(cw.volatile_memory_backup_failed, Some(true));
+        assert!(cw.volatile_memory_backup_failed);
         assert_eq!(cw.persistent_memory_region_read_only, Some(true));
         assert_eq!(cw.indeterminate_personality_state, Some(true));
     }
