@@ -102,12 +102,36 @@ pub struct EnduranceGroupWarnings {
     pub read_only: bool,
 }
 
+/// Serializes a `u128` as a decimal string. serde can't carry a `u128`
+/// through `serde_json::Value` or a flattened or tagged container, and many
+/// JSON readers aren't exact above 2^53.
+#[cfg(feature = "serde")]
+mod u128_string {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        value: &u128,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(value)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<u128, D::Error> {
+        String::deserialize(deserializer)?.parse().map_err(D::Error::custom)
+    }
+}
+
 /// The SMART / Health log page for an NVMe controller.
 ///
 /// Data units are converted to bytes. A field
 /// that isn't meaningful for this controller, by its NVMe version or Identify
 /// data, is `None`, following `nvme_print_health_log()` in illumos
 /// `cmd/nvmeadm/nvmeadm_print.c`.
+///
+/// With the `serde` feature, the `u128` counters serialize as decimal
+/// strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HealthLogPage {
@@ -126,17 +150,27 @@ pub struct HealthLogPage {
     pub life_used_percent: u8,
     /// Bytes read by the host. The controller counts in units of 512,000
     /// bytes, rounded up.
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub data_read_bytes: u128,
     /// Bytes written by the host, counted as `data_read_bytes` is.
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub data_written_bytes: u128,
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub host_read_commands: u128,
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub host_write_commands: u128,
     /// Minutes the controller was busy with I/O commands.
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub controller_busy_minutes: u128,
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub power_cycles: u128,
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub power_on_hours: u128,
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub unsafe_shutdowns: u128,
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub media_errors: u128,
+    #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub error_log_entries: u128,
     /// Minutes above the warning composite temperature threshold. `None` if
     /// the controller's NVMe version is before 1.2, or it reports no warning
@@ -449,6 +483,36 @@ mod tests {
         assert_eq!(h.warning_temperature_minutes, None);
         assert_eq!(h.critical_temperature_minutes, Some(0));
         assert!(h.thermal_management.is_none());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_round_trips_large_counters() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Flattened {
+            serial: String,
+            #[serde(flatten)]
+            health: HealthLogPage,
+        }
+
+        let mut health = HealthLogPage::init(micron_sample(), &CTX);
+        health.data_read_bytes = u128::from(u64::MAX) + 1;
+        health.error_log_entries = u128::MAX;
+
+        let value = serde_json::to_value(&health).unwrap();
+        assert_eq!(value["data_read_bytes"], "18446744073709551616");
+        assert_eq!(value["power_on_hours"], "234");
+        assert_eq!(
+            serde_json::from_value::<HealthLogPage>(value).unwrap(),
+            health
+        );
+
+        let flattened = Flattened { serial: "FAKE-SERIAL".to_string(), health };
+        let json = serde_json::to_string(&flattened).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Flattened>(&json).unwrap(),
+            flattened
+        );
     }
 
     #[test]

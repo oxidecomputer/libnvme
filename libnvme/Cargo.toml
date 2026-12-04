@@ -11,3 +11,6 @@ nvme.workspace = true
 serde = { workspace = true, optional = true }
 thiserror.workspace = true
 zerocopy.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
