@@ -82,7 +82,8 @@ impl<'a> Iterator for NamespaceDiscovery<'a> {
         };
         match state {
             NVME_ITER_VALID => {
-                // SAFETY: `nvme_ns_disc` is valid until the next step.
+                // SAFETY: On `NVME_ITER_VALID`, `nvme_ns_disc` points to
+                // the entry the step found.
                 let nsid = unsafe { nvme_ns_disc_nsid(nvme_ns_disc) };
                 let mut ns: *mut nvme_ns_t = std::ptr::null_mut();
                 let result = self.controller.check_result(

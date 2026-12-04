@@ -183,7 +183,8 @@ impl<'a> Iterator for ControllerDiscovery<'a> {
         };
         match state {
             NVME_ITER_VALID => {
-                // SAFETY: `nvme_ctr_disc` is valid until the next step.
+                // SAFETY: On `NVME_ITER_VALID`, `nvme_ctr_disc` points to
+                // the entry the step found.
                 let di_node_t = unsafe { nvme_ctrl_disc_devi(nvme_ctr_disc) };
                 let mut nvme_ctrl: *mut nvme_ctrl_t = std::ptr::null_mut();
                 let result = self.nvme.check_result(
