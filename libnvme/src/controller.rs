@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::{ffi::CStr, ops::Deref};
+use std::{ffi::CStr, ops::Deref, ptr::NonNull};
 use thiserror::Error;
 
 use crate::{
@@ -146,12 +146,14 @@ impl Drop for Controller<'_> {
 
 pub struct ControllerDiscovery<'a> {
     nvme: &'a Nvme,
-    iter: *mut nvme_ctrl_iter_t,
+    // From `nvme_ctrl_discover_init`, and freed on drop.
+    iter: NonNull<nvme_ctrl_iter_t>,
 }
 
 impl<'a> Drop for ControllerDiscovery<'a> {
     fn drop(&mut self) {
-        unsafe { nvme_ctrl_discover_fini(self.iter) }
+        // SAFETY: `iter` is not used after this.
+        unsafe { nvme_ctrl_discover_fini(self.iter.as_ptr()) }
     }
 }
 
@@ -159,18 +161,25 @@ impl<'a> ControllerDiscovery<'a> {
     pub(crate) fn new(nvme: &'a Nvme) -> Result<Self, NvmeError> {
         let mut iter = std::ptr::null_mut();
         nvme.check_result(
+            // SAFETY: `nvme.0` is valid for as long as `nvme` is, which
+            // outlives the iterator.
             unsafe { nvme_ctrl_discover_init(nvme.0, &mut iter) },
             || "failed to init nvme controller discovery",
-        )
-        .map(|_| ControllerDiscovery { nvme, iter })
+        )?;
+        let iter = NonNull::new(iter).expect(
+            "nvme_ctrl_discover_init succeeded without setting an iterator",
+        );
+        Ok(ControllerDiscovery { nvme, iter })
     }
 
     fn internal_step(&mut self) -> Result<Option<Controller<'a>>, NvmeError> {
         let mut nvme_ctr_disc: *const nvme_ctrl_disc_t = std::ptr::null();
-        let state =
-            unsafe { nvme_ctrl_discover_step(self.iter, &mut nvme_ctr_disc) };
+        let state = unsafe {
+            nvme_ctrl_discover_step(self.iter.as_ptr(), &mut nvme_ctr_disc)
+        };
         match state {
             NVME_ITER_VALID => {
+                // SAFETY: `nvme_ctr_disc` is valid until the next step.
                 let di_node_t = unsafe { nvme_ctrl_disc_devi(nvme_ctr_disc) };
                 let mut nvme_ctrl: *mut nvme_ctrl_t = std::ptr::null_mut();
                 self.nvme
