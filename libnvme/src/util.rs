@@ -7,3 +7,26 @@ pub(crate) trait FfiPtr: Sized {
 
     unsafe fn from_raw(ptr: Self::Ptr) -> Self;
 }
+
+/// Asserts that `value` survives a round trip through JSON text,
+/// `serde_json::Value`, and bincode.
+#[cfg(all(test, feature = "serde"))]
+pub(crate) fn assert_serde_round_trip<T>(value: &T)
+where
+    T: serde::Serialize
+        + serde::de::DeserializeOwned
+        + PartialEq
+        + std::fmt::Debug,
+{
+    use bincode::Options;
+
+    let json = serde_json::to_string(value).unwrap();
+    assert_eq!(&serde_json::from_str::<T>(&json).unwrap(), value);
+
+    let tree = serde_json::to_value(value).unwrap();
+    assert_eq!(&serde_json::from_value::<T>(tree).unwrap(), value);
+
+    // bincode is positional and these options reject trailing bytes.
+    let bytes = bincode::options().serialize(value).unwrap();
+    assert_eq!(&bincode::options().deserialize::<T>(&bytes).unwrap(), value);
+}

@@ -13,4 +13,7 @@ thiserror.workspace = true
 zerocopy.workspace = true
 
 [dev-dependencies]
+bincode.workspace = true
+proptest.workspace = true
 serde_json.workspace = true
+test-strategy.workspace = true

@@ -37,6 +37,7 @@ const UNSET_CUSTOMER_ID: &str = "CUSTOMER_ID_GENERIC";
 /// field were a `Vec`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct DevMgmtLog {
     /// Log version (the identifier of the log header).
     pub version: u32,
@@ -123,6 +124,7 @@ pub struct DevMgmtLog {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "snake_case")
 )]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub enum ThermalThrottleStatus {
     Off,
     On,
@@ -144,6 +146,7 @@ impl From<u32> for ThermalThrottleStatus {
 /// An entry with an identifier illumos doesn't define.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct UnknownEntry {
     pub id: u32,
     pub value: UnknownValue,
@@ -157,6 +160,7 @@ pub struct UnknownEntry {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "snake_case")
 )]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub enum UnknownValue {
     Text(String),
     Bytes(Vec<u8>),
@@ -499,5 +503,23 @@ mod tests {
         let mut bad = NVME4.to_vec();
         bad[8..12].copy_from_slice(&0xffff_fff0u32.to_le_bytes());
         assert!(DevMgmtLog::parse(&bad).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_round_trip() {
+        std::thread::Builder::new()
+            // proptest's value tree for `DevMgmtLog` is large, and debug
+            // builds copy it by value enough to overflow the default test
+            // stack.
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                proptest::proptest!(|(log: DevMgmtLog)| {
+                    crate::util::assert_serde_round_trip(&log);
+                });
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

@@ -77,6 +77,7 @@ pub(crate) struct ControllerInfoIdentify<'a> {
 /// An NVMe specification version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct NvmeVersion {
     pub major: u16,
     pub minor: u16,
@@ -231,5 +232,11 @@ mod tests {
     fn version_display() {
         let version = NvmeVersion { major: 1, minor: 3 };
         assert_eq!(version.to_string(), "1.3");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test_strategy::proptest]
+    fn serde_round_trip(version: NvmeVersion) {
+        crate::util::assert_serde_round_trip(&version);
     }
 }

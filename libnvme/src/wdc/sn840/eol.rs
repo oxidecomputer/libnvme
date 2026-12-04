@@ -28,6 +28,7 @@ const EOL_LOG_LEN: usize = mem::size_of::<wdc_vul_sn840_eol_t>();
 /// illumos field name is given for each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct EolLog {
     /// Reallocated block count (`eol_rbc`).
     pub reallocated_block_count: u32,
@@ -65,6 +66,7 @@ pub struct EolLog {
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "snake_case")
 )]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub enum EolState {
     /// 00h: normal mode.
     Normal,
@@ -201,5 +203,11 @@ mod tests {
         ));
         // The unpadded structure is enough.
         assert!(EolLog::parse(&NVME11[..EOL_LOG_LEN]).is_ok());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test_strategy::proptest]
+    fn serde_round_trip(log: EolLog) {
+        crate::util::assert_serde_round_trip(&log);
     }
 }

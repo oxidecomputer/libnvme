@@ -16,6 +16,7 @@ use std::num::NonZeroU16;
     derive(serde::Serialize, serde::Deserialize),
     serde(into = "TemperatureRepr", try_from = "TemperatureRepr")
 )]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct Temperature(NonZeroU16);
 
 impl Temperature {
@@ -38,13 +39,13 @@ impl Temperature {
     }
 }
 
-/// Serialized form. `celsius` is for readers and is ignored when
-/// deserializing.
+/// Serialized form. `celsius` is for readers. Deserializing accepts input
+/// without it and ignores its value.
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
 struct TemperatureRepr {
     kelvin: u16,
-    #[serde(skip_deserializing)]
+    #[serde(default)]
     celsius: i32,
 }
 
@@ -75,5 +76,11 @@ mod tests {
         assert_eq!(t.kelvin(), 308);
         assert_eq!(t.celsius(), 35);
         assert_eq!(Temperature::from_kelvin(1).unwrap().celsius(), -272);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test_strategy::proptest]
+    fn serde_round_trip(temperature: Temperature) {
+        crate::util::assert_serde_round_trip(&temperature);
     }
 }

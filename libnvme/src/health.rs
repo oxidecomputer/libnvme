@@ -66,6 +66,7 @@ struct HlEcgcws {
 /// if that warning is raised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct CriticalWarnings {
     /// Available spare capacity has fallen below the threshold.
     pub available_spare_low: bool,
@@ -92,6 +93,7 @@ pub struct CriticalWarnings {
 /// Endurance Groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct EnduranceGroupWarnings {
     /// Available spare capacity has fallen below the threshold.
     pub available_spare_low: bool,
@@ -134,6 +136,7 @@ mod u128_string {
 /// strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct HealthLogPage {
     pub critical_warnings: CriticalWarnings,
     /// Endurance Group critical warnings. `None` if the controller's NVMe
@@ -190,6 +193,7 @@ pub struct HealthLogPage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct ThermalManagement {
     /// Transitions into thermal management temperature 1.
     pub temp1_transitions: u32,
@@ -552,5 +556,11 @@ mod tests {
         assert_eq!(data_units_to_bytes(u128(1)), 512_000);
         let max = nvme_uint128_t { lo: u64::MAX, hi: u64::MAX };
         assert_eq!(data_units_to_bytes(max), u128::MAX);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test_strategy::proptest]
+    fn serde_round_trip(health: HealthLogPage) {
+        crate::util::assert_serde_round_trip(&health);
     }
 }
