@@ -149,7 +149,7 @@ impl<'a> Controller<'a> {
     pub(crate) fn get_logpage(
         &self,
         name: LogPageName,
-    ) -> Result<LogPageInfo<'a>, NvmeControllerError> {
+    ) -> Result<LogPageInfo<'_>, NvmeControllerError> {
         let mut disc_ptr = std::ptr::null_mut();
         let mut req_ptr = std::ptr::null_mut();
 
