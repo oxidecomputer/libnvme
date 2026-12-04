@@ -146,7 +146,7 @@ impl Drop for Controller<'_> {
 
 pub struct ControllerDiscovery<'a> {
     nvme: &'a Nvme,
-    // From `nvme_ctrl_discover_init`, and freed on drop.
+    // Received from `nvme_ctrl_discover_init`, and freed on drop.
     iter: NonNull<nvme_ctrl_iter_t>,
 }
 
@@ -184,7 +184,7 @@ impl<'a> Iterator for ControllerDiscovery<'a> {
         match state {
             NVME_ITER_VALID => {
                 // SAFETY: On `NVME_ITER_VALID`, `nvme_ctr_disc` points to
-                // the entry the step found.
+                // the entry found by the step.
                 let di_node_t = unsafe { nvme_ctrl_disc_devi(nvme_ctr_disc) };
                 let mut nvme_ctrl: *mut nvme_ctrl_t = std::ptr::null_mut();
                 let result = self.nvme.check_result(

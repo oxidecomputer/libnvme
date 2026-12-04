@@ -36,7 +36,7 @@ impl NamespaceDiscoveryLevel {
 
 pub struct NamespaceDiscovery<'a> {
     controller: &'a Controller<'a>,
-    // From `nvme_ns_discover_init`, and freed on drop.
+    // Received from `nvme_ns_discover_init`, and freed on drop.
     iter: NonNull<nvme_ns_iter_t>,
 }
 
@@ -83,7 +83,7 @@ impl<'a> Iterator for NamespaceDiscovery<'a> {
         match state {
             NVME_ITER_VALID => {
                 // SAFETY: On `NVME_ITER_VALID`, `nvme_ns_disc` points to
-                // the entry the step found.
+                // the entry found by the step.
                 let nsid = unsafe { nvme_ns_disc_nsid(nvme_ns_disc) };
                 let mut ns: *mut nvme_ns_t = std::ptr::null_mut();
                 let result = self.controller.check_result(
