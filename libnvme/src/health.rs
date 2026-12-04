@@ -411,41 +411,81 @@ mod tests {
 
     #[test]
     fn critical_warnings() {
-        let mut log = micron_sample();
-        log.hl_crit_warn = 0x7f;
+        const NONE: CriticalWarnings = CriticalWarnings {
+            available_spare_low: false,
+            temperature: false,
+            reliability_degraded: false,
+            read_only: false,
+            volatile_memory_backup_failed: false,
+            persistent_memory_region_read_only: Some(false),
+            indeterminate_personality_state: Some(false),
+        };
+        let cases = [
+            (0, NONE),
+            (1 << 0, CriticalWarnings { available_spare_low: true, ..NONE }),
+            (1 << 1, CriticalWarnings { temperature: true, ..NONE }),
+            (1 << 2, CriticalWarnings { reliability_degraded: true, ..NONE }),
+            (1 << 3, CriticalWarnings { read_only: true, ..NONE }),
+            (
+                1 << 4,
+                CriticalWarnings {
+                    volatile_memory_backup_failed: true,
+                    ..NONE
+                },
+            ),
+            (
+                1 << 5,
+                CriticalWarnings {
+                    persistent_memory_region_read_only: Some(true),
+                    ..NONE
+                },
+            ),
+            (
+                1 << 6,
+                CriticalWarnings {
+                    indeterminate_personality_state: Some(true),
+                    ..NONE
+                },
+            ),
+            // Bit 7 is reserved.
+            (1 << 7, NONE),
+        ];
         let ctx = HealthContext { version: version(2, 3), ..CTX };
-        let cw = HealthLogPage::init(log, &ctx).critical_warnings;
-        assert!(cw.available_spare_low && cw.temperature && cw.read_only);
-        assert!(cw.reliability_degraded);
-        assert!(cw.volatile_memory_backup_failed);
-        assert_eq!(cw.persistent_memory_region_read_only, Some(true));
-        assert_eq!(cw.indeterminate_personality_state, Some(true));
+        for (bits, expected) in cases {
+            let mut log = micron_sample();
+            log.hl_crit_warn = bits;
+            let cw = HealthLogPage::init(log, &ctx).critical_warnings;
+            assert_eq!(cw, expected, "hl_crit_warn = {bits:#04x}");
+        }
     }
 
     #[test]
     fn endurance_group_warnings() {
-        let eg = |bits| {
+        const NONE: EnduranceGroupWarnings = EnduranceGroupWarnings {
+            available_spare_low: false,
+            reliability_degraded: false,
+            read_only: false,
+        };
+        let cases = [
+            (0, NONE),
+            (
+                1 << 0,
+                EnduranceGroupWarnings { available_spare_low: true, ..NONE },
+            ),
+            // Bit 1 is reserved.
+            (1 << 1, NONE),
+            (
+                1 << 2,
+                EnduranceGroupWarnings { reliability_degraded: true, ..NONE },
+            ),
+            (1 << 3, EnduranceGroupWarnings { read_only: true, ..NONE }),
+        ];
+        for (bits, expected) in cases {
             let mut log = micron_sample();
             log.hl_ecgcws = bits;
-            HealthLogPage::init(log, &CTX).endurance_group_warnings
-        };
-        // Bit 1 is reserved, and ignored.
-        assert_eq!(
-            eg(0b1111),
-            Some(EnduranceGroupWarnings {
-                available_spare_low: true,
-                reliability_degraded: true,
-                read_only: true,
-            })
-        );
-        assert_eq!(
-            eg(0b0100),
-            Some(EnduranceGroupWarnings {
-                available_spare_low: false,
-                reliability_degraded: true,
-                read_only: false,
-            })
-        );
+            let eg = HealthLogPage::init(log, &CTX).endurance_group_warnings;
+            assert_eq!(eg, Some(expected), "hl_ecgcws = {bits:#04x}");
+        }
     }
 
     #[test]
