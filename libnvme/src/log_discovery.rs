@@ -2,7 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::ffi::{c_char, CStr};
+use std::{
+    ffi::{c_char, CStr},
+    ptr::NonNull,
+};
 
 use libnvme_sys::nvme::*;
 
@@ -55,12 +58,14 @@ unsafe fn cstr(p: *const c_char) -> String {
 /// vendor-specific ones for devices it recognizes.
 pub struct LogPageDiscovery<'a> {
     controller: &'a Controller<'a>,
-    iter: *mut nvme_log_iter_t,
+    // From `nvme_log_discover_init`, and freed on drop.
+    iter: NonNull<nvme_log_iter_t>,
 }
 
 impl<'a> Drop for LogPageDiscovery<'a> {
     fn drop(&mut self) {
-        unsafe { nvme_log_discover_fini(self.iter) }
+        // SAFETY: `iter` is not used after this.
+        unsafe { nvme_log_discover_fini(self.iter.as_ptr()) }
     }
 }
 
@@ -70,19 +75,18 @@ impl<'a> LogPageDiscovery<'a> {
         scope: nvme_log_disc_scope_t,
     ) -> Result<Self, NvmeControllerError> {
         let mut iter = std::ptr::null_mut();
-        controller
-            .check_result(
-                unsafe {
-                    nvme_log_discover_init(
-                        controller.inner,
-                        scope,
-                        0,
-                        &mut iter,
-                    )
-                },
-                || "failed to init nvme log page discovery",
-            )
-            .map(|_| LogPageDiscovery { controller, iter })
+        controller.check_result(
+            // SAFETY: `controller.inner` is valid for as long as
+            // `controller` is, which outlives the iterator.
+            unsafe {
+                nvme_log_discover_init(controller.inner, scope, 0, &mut iter)
+            },
+            || "failed to init nvme log page discovery",
+        )?;
+        let iter = NonNull::new(iter).expect(
+            "nvme_log_discover_init succeeded without setting an iterator",
+        );
+        Ok(LogPageDiscovery { controller, iter })
     }
 
     fn internal_step(
@@ -91,7 +95,9 @@ impl<'a> LogPageDiscovery<'a> {
         // The returned disc is owned by the iterator and is only valid until
         // the next step, so copy out what we need.
         let mut disc: *const nvme_log_disc_t = std::ptr::null();
-        match unsafe { nvme_log_discover_step(self.iter, &mut disc) } {
+        match unsafe { nvme_log_discover_step(self.iter.as_ptr(), &mut disc) } {
+            // SAFETY: `disc` is valid until the next step, and its name
+            // and description are NUL-terminated strings.
             NVME_ITER_VALID => Ok(Some(DiscoveredLogPage {
                 name: unsafe { cstr(nvme_log_disc_name(disc)) },
                 description: unsafe { cstr(nvme_log_disc_desc(disc)) },
