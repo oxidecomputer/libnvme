@@ -9,6 +9,7 @@ use libnvme_sys::nvme::*;
 use crate::{
     controller::{Controller, NvmeControllerError},
     error::LibraryError,
+    wdc::{sn840::Sn840LogPage, WdcLogPage},
 };
 
 pub(crate) struct NvmeLogReq<'a> {
@@ -62,11 +63,10 @@ pub(crate) struct LogPageInfo<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum LogPageName {
+pub(crate) enum LogPageName {
     Firmware,
     Health,
-    WdcSn840DevMgmt,
-    WdcSn840Eol,
+    Wdc(WdcLogPage),
 }
 
 impl LogPageName {
@@ -74,8 +74,10 @@ impl LogPageName {
         match self {
             LogPageName::Firmware => c"firmware",
             LogPageName::Health => c"health",
-            LogPageName::WdcSn840DevMgmt => c"wdc/devmgmt",
-            LogPageName::WdcSn840Eol => c"wdc/eol",
+            LogPageName::Wdc(WdcLogPage::Sn840(page)) => match page {
+                Sn840LogPage::DevMgmt => c"wdc/devmgmt",
+                Sn840LogPage::Eol => c"wdc/eol",
+            },
         }
     }
 }

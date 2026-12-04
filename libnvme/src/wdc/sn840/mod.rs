@@ -12,3 +12,17 @@ pub use devmgmt::{
     DevMgmtError, DevMgmtLog, ThermalThrottleStatus, UnknownEntry, UnknownValue,
 };
 pub use eol::{EolError, EolLog, EolState};
+
+use crate::{logpage::LogPageName, wdc::WdcLogPage};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Sn840LogPage {
+    DevMgmt,
+    Eol,
+}
+
+impl From<Sn840LogPage> for LogPageName {
+    fn from(page: Sn840LogPage) -> Self {
+        LogPageName::Wdc(WdcLogPage::Sn840(page))
+    }
+}

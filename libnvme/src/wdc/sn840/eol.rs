@@ -17,7 +17,8 @@ use zerocopy::FromBytes;
 
 use crate::{
     controller::{Controller, NvmeControllerError},
-    logpage::{LogPageBytesError, LogPageName},
+    logpage::LogPageBytesError,
+    wdc::sn840::Sn840LogPage,
 };
 
 /// Size of `wdc_vul_sn840_eol_t`.
@@ -135,7 +136,7 @@ impl<'a> Controller<'a> {
     /// log page for the SN840 alone.
     pub fn get_wdc_sn840_eol_log_page(&self) -> Result<EolLog, EolError> {
         let buf =
-            self.get_logpage_bytes(LogPageName::WdcSn840Eol).map_err(|e| {
+            self.get_logpage_bytes(Sn840LogPage::Eol.into()).map_err(|e| {
                 match e {
                     LogPageBytesError::Controller(e) => e.into(),
                     LogPageBytesError::TooLarge { size, max } => {

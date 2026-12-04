@@ -13,10 +13,10 @@ use thiserror::Error;
 
 use crate::{
     controller::{Controller, NvmeControllerError},
-    logpage::{LogPageBytesError, LogPageName},
+    logpage::LogPageBytesError,
     wdc::{
         devmgmt::{self, cbs},
-        sn840::EolState,
+        sn840::{EolState, Sn840LogPage},
     },
 };
 
@@ -315,7 +315,7 @@ impl<'a> Controller<'a> {
         &self,
     ) -> Result<DevMgmtLog, DevMgmtError> {
         let buf = self
-            .get_logpage_bytes(LogPageName::WdcSn840DevMgmt)
+            .get_logpage_bytes(Sn840LogPage::DevMgmt.into())
             .map_err(|e| match e {
                 LogPageBytesError::Controller(e) => e.into(),
                 LogPageBytesError::TooLarge { size, max } => {

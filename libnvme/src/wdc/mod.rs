@@ -20,6 +20,11 @@ use crate::{
 
 use libnvme_sys::nvme::{nvme_wdc_resize_get, nvme_wdc_resize_set};
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum WdcLogPage {
+    Sn840(sn840::Sn840LogPage),
+}
+
 impl<'a> WriteLockedController<'a> {
     pub fn wdc_resize_set(&self, size: u32) -> Result<(), NvmeControllerError> {
         let controller = self.deref();
