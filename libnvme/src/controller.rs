@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::{ffi::CStr, ops::Deref};
+use std::{ffi::CStr, ops::Deref, ptr::NonNull};
 use thiserror::Error;
 
 use crate::{
@@ -146,12 +146,14 @@ impl Drop for Controller<'_> {
 
 pub struct ControllerDiscovery<'a> {
     nvme: &'a Nvme,
-    iter: *mut nvme_ctrl_iter_t,
+    // Received from `nvme_ctrl_discover_init`, and freed on drop.
+    iter: NonNull<nvme_ctrl_iter_t>,
 }
 
 impl<'a> Drop for ControllerDiscovery<'a> {
     fn drop(&mut self) {
-        unsafe { nvme_ctrl_discover_fini(self.iter) }
+        // SAFETY: `iter` is not used after this.
+        unsafe { nvme_ctrl_discover_fini(self.iter.as_ptr()) }
     }
 }
 
@@ -159,51 +161,53 @@ impl<'a> ControllerDiscovery<'a> {
     pub(crate) fn new(nvme: &'a Nvme) -> Result<Self, NvmeError> {
         let mut iter = std::ptr::null_mut();
         nvme.check_result(
+            // SAFETY: `nvme.0` is valid for as long as `nvme` is, which
+            // outlives the iterator.
             unsafe { nvme_ctrl_discover_init(nvme.0, &mut iter) },
             || "failed to init nvme controller discovery",
-        )
-        .map(|_| ControllerDiscovery { nvme, iter })
-    }
-
-    fn internal_step(&mut self) -> Result<Option<Controller<'a>>, NvmeError> {
-        let mut nvme_ctr_disc: *const nvme_ctrl_disc_t = std::ptr::null();
-        let state =
-            unsafe { nvme_ctrl_discover_step(self.iter, &mut nvme_ctr_disc) };
-        match state {
-            NVME_ITER_VALID => {
-                let di_node_t = unsafe { nvme_ctrl_disc_devi(nvme_ctr_disc) };
-                let mut nvme_ctrl: *mut nvme_ctrl_t = std::ptr::null_mut();
-                self.nvme
-                    .check_result(
-                        unsafe {
-                            nvme_ctrl_init(
-                                self.nvme.0,
-                                di_node_t,
-                                &mut nvme_ctrl,
-                            )
-                        },
-                        || "failed to init nvme controller",
-                    )
-                    .map(|_| {
-                        Some(Controller { inner: nvme_ctrl, _nvme: self.nvme })
-                    })
-            }
-            NVME_ITER_DONE => Ok(None),
-            NVME_ITER_ERROR => Err(self
-                .nvme
-                .fatal_context("failed to iterate nvme controllers")),
-            invalid => unreachable!(
-                "invalid nvme controller iteration state ({invalid})",
-            ),
-        }
+        )?;
+        let iter = NonNull::new(iter).expect(
+            "nvme_ctrl_discover_init succeeded without setting an iterator",
+        );
+        Ok(ControllerDiscovery { nvme, iter })
     }
 }
 
 impl<'a> Iterator for ControllerDiscovery<'a> {
     type Item = Result<Controller<'a>, NvmeError>;
 
-    fn next(&mut self) -> Option<Result<Controller<'a>, NvmeError>> {
-        self.internal_step().transpose()
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut nvme_ctr_disc: *const nvme_ctrl_disc_t = std::ptr::null();
+        let state = unsafe {
+            nvme_ctrl_discover_step(self.iter.as_ptr(), &mut nvme_ctr_disc)
+        };
+        match state {
+            NVME_ITER_VALID => {
+                // SAFETY: On `NVME_ITER_VALID`, `nvme_ctr_disc` points to
+                // the entry found by the step.
+                let di_node_t = unsafe { nvme_ctrl_disc_devi(nvme_ctr_disc) };
+                let mut nvme_ctrl: *mut nvme_ctrl_t = std::ptr::null_mut();
+                let result = self.nvme.check_result(
+                    unsafe {
+                        nvme_ctrl_init(self.nvme.0, di_node_t, &mut nvme_ctrl)
+                    },
+                    || "failed to init nvme controller",
+                );
+                Some(
+                    result.map(|_| Controller {
+                        inner: nvme_ctrl,
+                        _nvme: self.nvme,
+                    }),
+                )
+            }
+            NVME_ITER_DONE => None,
+            NVME_ITER_ERROR => Some(Err(self
+                .nvme
+                .fatal_context("failed to iterate nvme controllers"))),
+            invalid => unreachable!(
+                "invalid nvme controller iteration state ({invalid})",
+            ),
+        }
     }
 }
 
