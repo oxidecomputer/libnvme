@@ -70,10 +70,12 @@ impl<'a> NamespaceDiscovery<'a> {
         );
         Ok(NamespaceDiscovery { controller, iter })
     }
+}
 
-    fn internal_step(
-        &mut self,
-    ) -> Result<Option<Namespace<'a>>, NvmeControllerError> {
+impl<'a> Iterator for NamespaceDiscovery<'a> {
+    type Item = Result<Namespace<'a>, NvmeControllerError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
         let mut nvme_ns_disc: *const nvme_ns_disc_t = std::ptr::null();
         let state = unsafe {
             nvme_ns_discover_step(self.iter.as_ptr(), &mut nvme_ns_disc)
@@ -83,36 +85,25 @@ impl<'a> NamespaceDiscovery<'a> {
                 // SAFETY: `nvme_ns_disc` is valid until the next step.
                 let nsid = unsafe { nvme_ns_disc_nsid(nvme_ns_disc) };
                 let mut ns: *mut nvme_ns_t = std::ptr::null_mut();
-                self.controller
-                    .check_result(
-                        unsafe {
-                            nvme_ns_init(self.controller.inner, nsid, &mut ns)
-                        },
-                        || "failed to init nvme namespace",
-                    )
-                    .map(|_| {
-                        Some(Namespace {
-                            inner: ns,
-                            controller: self.controller,
-                        })
-                    })
+                let result = self.controller.check_result(
+                    unsafe {
+                        nvme_ns_init(self.controller.inner, nsid, &mut ns)
+                    },
+                    || "failed to init nvme namespace",
+                );
+                Some(result.map(|_| Namespace {
+                    inner: ns,
+                    controller: self.controller,
+                }))
             }
-            NVME_ITER_DONE => Ok(None),
-            NVME_ITER_ERROR => Err(self
+            NVME_ITER_DONE => None,
+            NVME_ITER_ERROR => Some(Err(self
                 .controller
-                .fatal_context("failed to iterate nvme namespaces")),
+                .fatal_context("failed to iterate nvme namespaces"))),
             invalid => unreachable!(
                 "invalid nvme namespace iteration state ({invalid})",
             ),
         }
-    }
-}
-
-impl<'a> Iterator for NamespaceDiscovery<'a> {
-    type Item = Result<Namespace<'a>, NvmeControllerError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.internal_step().transpose()
     }
 }
 
