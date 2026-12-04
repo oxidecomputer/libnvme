@@ -88,17 +88,19 @@ impl<'a> LogPageDiscovery<'a> {
         );
         Ok(LogPageDiscovery { controller, iter })
     }
+}
 
-    fn internal_step(
-        &mut self,
-    ) -> Result<Option<DiscoveredLogPage>, NvmeControllerError> {
+impl<'a> Iterator for LogPageDiscovery<'a> {
+    type Item = Result<DiscoveredLogPage, NvmeControllerError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
         // The returned disc is owned by the iterator and is only valid until
         // the next step, so copy out what we need.
         let mut disc: *const nvme_log_disc_t = std::ptr::null();
         match unsafe { nvme_log_discover_step(self.iter.as_ptr(), &mut disc) } {
             // SAFETY: `disc` is valid until the next step, and its name
             // and description are NUL-terminated strings.
-            NVME_ITER_VALID => Ok(Some(DiscoveredLogPage {
+            NVME_ITER_VALID => Some(Ok(DiscoveredLogPage {
                 name: unsafe { cstr(nvme_log_disc_name(disc)) },
                 description: unsafe { cstr(nvme_log_disc_desc(disc)) },
                 implemented: unsafe { nvme_log_disc_impl(disc) },
@@ -106,22 +108,14 @@ impl<'a> LogPageDiscovery<'a> {
                     nvme_log_disc_scopes(disc)
                 }),
             })),
-            NVME_ITER_DONE => Ok(None),
-            NVME_ITER_ERROR => Err(self
+            NVME_ITER_DONE => None,
+            NVME_ITER_ERROR => Some(Err(self
                 .controller
-                .fatal_context("failed to iterate nvme log pages")),
+                .fatal_context("failed to iterate nvme log pages"))),
             invalid => {
                 unreachable!("invalid nvme log iteration state ({invalid})")
             }
         }
-    }
-}
-
-impl<'a> Iterator for LogPageDiscovery<'a> {
-    type Item = Result<DiscoveredLogPage, NvmeControllerError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.internal_step().transpose()
     }
 }
 
