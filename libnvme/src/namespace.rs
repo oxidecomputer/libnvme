@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::ffi::CStr;
+use std::{ffi::CStr, ptr::NonNull};
 
 use crate::{
     controller::{Controller, NvmeControllerError},
@@ -36,12 +36,14 @@ impl NamespaceDiscoveryLevel {
 
 pub struct NamespaceDiscovery<'a> {
     controller: &'a Controller<'a>,
-    iter: *mut nvme_ns_iter_t,
+    // Received from `nvme_ns_discover_init`, and freed on drop.
+    iter: NonNull<nvme_ns_iter_t>,
 }
 
 impl<'a> Drop for NamespaceDiscovery<'a> {
     fn drop(&mut self) {
-        unsafe { nvme_ns_discover_fini(self.iter) }
+        // SAFETY: `iter` is not used after this.
+        unsafe { nvme_ns_discover_fini(self.iter.as_ptr()) }
     }
 }
 
@@ -51,52 +53,22 @@ impl<'a> NamespaceDiscovery<'a> {
         level: NamespaceDiscoveryLevel,
     ) -> Result<Self, NvmeControllerError> {
         let mut iter = std::ptr::null_mut();
-        controller
-            .check_result(
-                unsafe {
-                    nvme_ns_discover_init(
-                        controller.inner,
-                        level.as_ns_disc_level(),
-                        &mut iter,
-                    )
-                },
-                || "failed to init nvme namespace discovery",
-            )
-            .map(|_| NamespaceDiscovery { controller, iter })
-    }
-
-    fn internal_step(
-        &mut self,
-    ) -> Result<Option<Namespace<'a>>, NvmeControllerError> {
-        let mut nvme_ns_disc: *const nvme_ns_disc_t = std::ptr::null();
-        let state =
-            unsafe { nvme_ns_discover_step(self.iter, &mut nvme_ns_disc) };
-        match state {
-            NVME_ITER_VALID => {
-                let nsid = unsafe { nvme_ns_disc_nsid(nvme_ns_disc) };
-                let mut ns: *mut nvme_ns_t = std::ptr::null_mut();
-                self.controller
-                    .check_result(
-                        unsafe {
-                            nvme_ns_init(self.controller.inner, nsid, &mut ns)
-                        },
-                        || "failed to init nvme namespace",
-                    )
-                    .map(|_| {
-                        Some(Namespace {
-                            inner: ns,
-                            controller: self.controller,
-                        })
-                    })
-            }
-            NVME_ITER_DONE => Ok(None),
-            NVME_ITER_ERROR => Err(self
-                .controller
-                .fatal_context("failed to iterate nvme namespaces")),
-            invalid => unreachable!(
-                "invalid nvme namespace iteration state ({invalid})",
-            ),
-        }
+        controller.check_result(
+            // SAFETY: `controller.inner` is valid for as long as
+            // `controller` is, which outlives the iterator.
+            unsafe {
+                nvme_ns_discover_init(
+                    controller.inner,
+                    level.as_ns_disc_level(),
+                    &mut iter,
+                )
+            },
+            || "failed to init nvme namespace discovery",
+        )?;
+        let iter = NonNull::new(iter).expect(
+            "nvme_ns_discover_init succeeded without setting an iterator",
+        );
+        Ok(NamespaceDiscovery { controller, iter })
     }
 }
 
@@ -104,7 +76,35 @@ impl<'a> Iterator for NamespaceDiscovery<'a> {
     type Item = Result<Namespace<'a>, NvmeControllerError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.internal_step().transpose()
+        let mut nvme_ns_disc: *const nvme_ns_disc_t = std::ptr::null();
+        let state = unsafe {
+            nvme_ns_discover_step(self.iter.as_ptr(), &mut nvme_ns_disc)
+        };
+        match state {
+            NVME_ITER_VALID => {
+                // SAFETY: On `NVME_ITER_VALID`, `nvme_ns_disc` points to
+                // the entry found by the step.
+                let nsid = unsafe { nvme_ns_disc_nsid(nvme_ns_disc) };
+                let mut ns: *mut nvme_ns_t = std::ptr::null_mut();
+                let result = self.controller.check_result(
+                    unsafe {
+                        nvme_ns_init(self.controller.inner, nsid, &mut ns)
+                    },
+                    || "failed to init nvme namespace",
+                );
+                Some(result.map(|_| Namespace {
+                    inner: ns,
+                    controller: self.controller,
+                }))
+            }
+            NVME_ITER_DONE => None,
+            NVME_ITER_ERROR => Some(Err(self
+                .controller
+                .fatal_context("failed to iterate nvme namespaces"))),
+            invalid => unreachable!(
+                "invalid nvme namespace iteration state ({invalid})",
+            ),
+        }
     }
 }
 
