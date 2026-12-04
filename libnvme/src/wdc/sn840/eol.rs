@@ -26,11 +26,8 @@ const EOL_LOG_LEN: usize = mem::size_of::<wdc_vul_sn840_eol_t>();
 
 /// The decoded EOL log page. Field names follow nvmeadm's descriptions; the
 /// illumos field name is given for each.
-///
-/// This is non-exhaustive so that fields can be added.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
 pub struct EolLog {
     /// Reallocated block count (`eol_rbc`).
     pub reallocated_block_count: u32,

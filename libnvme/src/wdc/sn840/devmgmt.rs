@@ -35,12 +35,8 @@ const UNSET_CUSTOMER_ID: &str = "CUSTOMER_ID_GENERIC";
 /// Repeated identifiers aren't expected, so keeping the last value is a
 /// simple approach that makes the decoded data easier to use than if every
 /// field were a `Vec`.
-///
-/// This is non-exhaustive so that fields can be added as illumos defines
-/// more identifiers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
 pub struct DevMgmtLog {
     /// Log version (the identifier of the log header).
     pub version: u32,
