@@ -225,6 +225,11 @@ mod tests {
         assert!(v(1, 10) > v(1, 4));
         assert!(v(2, 0) > v(1, 4));
         assert!(v(1, 4) >= v(1, 4));
-        assert_eq!(v(1, 3).to_string(), "1.3");
+    }
+
+    #[test]
+    fn version_display() {
+        let version = NvmeVersion { major: 1, minor: 3 };
+        assert_eq!(version.to_string(), "1.3");
     }
 }
