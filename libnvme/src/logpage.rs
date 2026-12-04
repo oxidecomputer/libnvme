@@ -15,8 +15,9 @@ pub(crate) struct NvmeLogReq<'a> {
     pub(crate) inner: *mut nvme_log_req_t,
     // The log page being requested
     pub(crate) page_name: LogPageName,
-    // This is the `Controller` the log request was created from.
-    _phantom: PhantomData<&'a Controller<'a>>,
+    // This is the `Controller` the log request was created from. The C
+    // request stores a pointer to it, so the request must not outlive it.
+    _controller: &'a Controller<'a>,
 }
 
 impl<'a> Drop for NvmeLogReq<'a> {
@@ -142,11 +143,8 @@ impl<'a> Controller<'a> {
         )?;
 
         let disc = NvmeLogDisc { inner: disc_ptr, _phantom: PhantomData };
-        let req = NvmeLogReq {
-            inner: req_ptr,
-            page_name: name,
-            _phantom: PhantomData,
-        };
+        let req =
+            NvmeLogReq { inner: req_ptr, page_name: name, _controller: self };
         let (req, size) = get_logpage_size(self, &disc, req)?;
 
         Ok(LogPageInfo { size, req })
