@@ -132,17 +132,14 @@ impl FirmwareLogPage {
         }
     }
 
-    /// The firmware version the controller will run after the next
-    /// Controller Level Reset, if that differs from the active slot.
+    /// The firmware version in the slot the controller will activate at the
+    /// next Controller Level Reset. That can be the active slot: an image
+    /// committed to it replaces the running firmware at the next reset.
     ///
-    /// Returns `None` when the next slot is the active slot, when the
-    /// controller doesn't say which slot comes next, or when that slot is
-    /// empty.
+    /// Returns `None` when the controller doesn't say which slot comes next,
+    /// or when that slot is empty.
     pub fn next_version(&self) -> Option<&str> {
         let next = self.next_active_slot?;
-        if next == self.active_slot {
-            return None;
-        }
         let slot = NvmeSlot::try_from(next).ok()?;
         self.get_slot_version(slot).ok().flatten()
     }
@@ -383,7 +380,7 @@ mod tests {
         // The controller doesn't say which slot is next.
         assert_eq!(sample(1, None).next_version(), None);
         // The next slot is the active slot.
-        assert_eq!(sample(1, Some(1)).next_version(), None);
+        assert_eq!(sample(1, Some(1)).next_version(), Some("R1410004"));
         // A different slot is next.
         assert_eq!(sample(1, Some(2)).next_version(), Some("R1410005"));
         // The next slot is empty or doesn't exist.
