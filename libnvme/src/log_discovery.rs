@@ -98,8 +98,9 @@ impl<'a> Iterator for LogPageDiscovery<'a> {
         // the next step, so copy out what we need.
         let mut disc: *const nvme_log_disc_t = std::ptr::null();
         match unsafe { nvme_log_discover_step(self.iter.as_ptr(), &mut disc) } {
-            // SAFETY: `disc` is valid until the next step, and its name
-            // and description are NUL-terminated strings.
+            // SAFETY: On `NVME_ITER_VALID`, `disc` points to the entry the
+            // step found. Its name and description are NUL-terminated
+            // strings.
             NVME_ITER_VALID => Some(Ok(DiscoveredLogPage {
                 name: unsafe { cstr(nvme_log_disc_name(disc)) },
                 description: unsafe { cstr(nvme_log_disc_desc(disc)) },
