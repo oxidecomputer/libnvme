@@ -111,7 +111,7 @@ pub struct DevMgmtLog {
     pub vca_tpc_rst_seq: Option<u32>,
     /// 0x23
     pub vca_tpc_fss_seq: Option<u32>,
-    /// Entries with identifiers illumos doesn't define, in log order,
+    /// Entries with identifiers not defined by illumos, in log order,
     /// skipping unset customer identifiers.
     pub unknown: Vec<UnknownEntry>,
 }
@@ -143,7 +143,7 @@ impl From<u32> for ThermalThrottleStatus {
     }
 }
 
-/// An entry with an identifier illumos doesn't define.
+/// An entry with an identifier not defined by illumos.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
@@ -243,9 +243,9 @@ impl DevMgmtLog {
         Ok(log)
     }
 
-    /// Store an entry's value in its field, or in `unknown` if illumos
-    /// doesn't define its identifier. Returns false if the data doesn't fit
-    /// the identifier's type.
+    /// Store an entry's value in its field, or in `unknown` if its
+    /// identifier is not defined by illumos. Returns false if the data
+    /// doesn't fit the identifier's type.
     fn set(&mut self, id: u32, data: &[u8]) -> bool {
         fn put<T>(field: &mut Option<T>, value: Option<T>) -> bool {
             *field = value;

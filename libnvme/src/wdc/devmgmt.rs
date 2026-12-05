@@ -38,8 +38,11 @@ pub(super) struct Entries<'a> {
 pub(super) fn entries(buf: &[u8]) -> Result<(u32, Entries<'_>), Malformed> {
     let malformed = |reason| Malformed { offset: 0, reason };
 
-    let (Some(total), Some(version)) = (u32_at(buf, 0), u32_at(buf, 4)) else {
-        return Err(malformed("truncated log header"));
+    let Some(total) = u32_at(buf, 0) else {
+        return Err(malformed("truncated log length"));
+    };
+    let Some(version) = u32_at(buf, 4) else {
+        return Err(malformed("truncated log version"));
     };
     let end = usize::try_from(total)
         .map_err(|_| malformed("log length too large"))?;
@@ -65,10 +68,11 @@ impl<'a> Iterator for Entries<'a> {
         self.off = end;
         let malformed = |reason| Some(Err(Malformed { offset, reason }));
 
-        let (Some(len), Some(id)) =
-            (u32_at(self.log, offset), u32_at(self.log, offset + 4))
-        else {
-            return malformed("truncated entry header");
+        let Some(len) = u32_at(self.log, offset) else {
+            return malformed("truncated entry length");
+        };
+        let Some(id) = u32_at(self.log, offset + 4) else {
+            return malformed("truncated entry identifier");
         };
         let Ok(len) = usize::try_from(len) else {
             return malformed("entry length too large");
@@ -87,14 +91,22 @@ impl<'a> Iterator for Entries<'a> {
 }
 
 fn u32_at(b: &[u8], off: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
+    const LEN: usize = std::mem::size_of::<u32>();
+    // `None` if the range is out of bounds.
+    let bytes = b.get(off..off + LEN)?;
+    // A slice of `LEN` bytes always converts. `ok()?` avoids a panic site.
+    let bytes = <[u8; LEN]>::try_from(bytes).ok()?;
+    Some(u32::from_le_bytes(bytes))
 }
 
 /// The contents of a counted byte string (`wdc_cbs_t`): a `u32` length
 /// followed by that many bytes and any padding.
 pub(super) fn cbs(data: &[u8]) -> Option<&[u8]> {
+    // The data follows the `u32` length.
+    const BASE: usize = std::mem::size_of::<u32>();
     let len = usize::try_from(u32_at(data, 0)?).ok()?;
-    data.get(4..4usize.checked_add(len)?)
+    let end = len.checked_add(BASE)?;
+    data.get(BASE..end)
 }
 
 #[cfg(test)]
