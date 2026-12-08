@@ -11,57 +11,27 @@ use std::num::NonZeroU16;
 /// implemented or a threshold isn't reported, so it can't be represented
 /// here; [`Temperature::from_kelvin`] returns `None` for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(into = "TemperatureRepr", try_from = "TemperatureRepr")
-)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
-pub struct Temperature(NonZeroU16);
+pub struct Temperature {
+    kelvin: NonZeroU16,
+}
 
 impl Temperature {
     /// `None` for 0 K.
     pub const fn from_kelvin(kelvin: u16) -> Option<Self> {
         match NonZeroU16::new(kelvin) {
-            Some(k) => Some(Self(k)),
+            Some(kelvin) => Some(Self { kelvin }),
             None => None,
         }
     }
 
     pub fn kelvin(&self) -> u16 {
-        self.0.get()
+        self.kelvin.get()
     }
 
-    /// Whole degrees Celsius, using 273 as the offset as nvmeadm and nvme-cli
-    /// do, since NVMe reports whole Kelvin.
     pub fn celsius(&self) -> i32 {
         i32::from(self.kelvin()) - 273
-    }
-}
-
-/// Serialized form. `celsius` is for readers. Deserializing accepts input
-/// without it and ignores its value.
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-struct TemperatureRepr {
-    kelvin: u16,
-    #[serde(default)]
-    celsius: i32,
-}
-
-#[cfg(feature = "serde")]
-impl From<Temperature> for TemperatureRepr {
-    fn from(t: Temperature) -> Self {
-        Self { kelvin: t.kelvin(), celsius: t.celsius() }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<TemperatureRepr> for Temperature {
-    type Error = &'static str;
-
-    fn try_from(r: TemperatureRepr) -> Result<Self, Self::Error> {
-        Temperature::from_kelvin(r.kelvin).ok_or("temperature of 0 K")
     }
 }
 

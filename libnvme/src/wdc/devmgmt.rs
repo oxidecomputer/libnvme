@@ -5,18 +5,32 @@
 //! The format of the WDC Device Manageability log page, which WDC devices
 //! share (`wdc_vsd_t` and `wdc_cbs_t` in illumos `sys/nvme/wdc.h`): a
 //! sequence of entries, each a little-endian `u32` length that includes the
-//! 8-byte entry header, a `u32` identifier, and data. The first entry is the
-//! log header: its length is that of the whole log and its identifier is the
+//! entry header, a `u32` identifier, and data. The first entry is the log
+//! header: its length is that of the whole log and its identifier is the
 //! log version. What an identifier means is up to the device.
 
-/// Size of an entry header (and of the log header).
-const HDR_LEN: usize = 8;
+use winnow::{
+    binary::{le_u32, length_take},
+    stream::Offset,
+    token::take,
+    Parser,
+};
+
+/// The length of the header that starts each record.
+const HDR_LEN: u32 = 8;
 
 /// Where and why a log is malformed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Malformed {
+    /// Offset in the log of the record that is malformed.
     pub offset: usize,
     pub reason: &'static str,
+}
+
+#[derive(Debug)]
+pub(super) struct Log<'a> {
+    pub version: u32,
+    pub entries: Vec<Entry<'a>>,
 }
 
 #[derive(Debug)]
@@ -27,86 +41,57 @@ pub(super) struct Entry<'a> {
     pub data: &'a [u8],
 }
 
-/// The entries of a log, after its header. Ends after a malformed entry.
-pub(super) struct Entries<'a> {
-    /// The log, without any data read past its length.
-    log: &'a [u8],
-    off: usize,
-}
+/// Returns the version and entries of a log. Bytes that follow the log's
+/// length are ignored.
+pub(super) fn parse(buf: &[u8]) -> Result<Log<'_>, Malformed> {
+    let mut input = buf;
+    let log =
+        record(&mut input).map_err(|reason| Malformed { offset: 0, reason })?;
 
-/// Returns a log's version and its entries.
-pub(super) fn entries(buf: &[u8]) -> Result<(u32, Entries<'_>), Malformed> {
-    let malformed = |reason| Malformed { offset: 0, reason };
-
-    let Some(total) = u32_at(buf, 0) else {
-        return Err(malformed("truncated log length"));
-    };
-    let Some(version) = u32_at(buf, 4) else {
-        return Err(malformed("truncated log version"));
-    };
-    let end = usize::try_from(total)
-        .map_err(|_| malformed("log length too large"))?;
-    if end < HDR_LEN {
-        return Err(malformed("log length shorter than its header"));
+    let mut rest = log.data;
+    let mut entries = Vec::new();
+    while !rest.is_empty() {
+        let offset = rest.offset_from(&buf);
+        let Record { id, data } =
+            record(&mut rest).map_err(|reason| Malformed { offset, reason })?;
+        entries.push(Entry { offset, id, data });
     }
-    let Some(log) = buf.get(..end) else {
-        return Err(malformed("log length exceeds the data read"));
-    };
-
-    Ok((version, Entries { log, off: HDR_LEN }))
+    Ok(Log { version: log.id, entries })
 }
 
-impl<'a> Iterator for Entries<'a> {
-    type Item = Result<Entry<'a>, Malformed>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let offset = self.off;
-        let end = self.log.len();
-        if offset >= end {
-            return None;
-        }
-        self.off = end;
-        let malformed = |reason| Some(Err(Malformed { offset, reason }));
-
-        let Some(len) = u32_at(self.log, offset) else {
-            return malformed("truncated entry length");
-        };
-        let Some(id) = u32_at(self.log, offset + 4) else {
-            return malformed("truncated entry identifier");
-        };
-        let Ok(len) = usize::try_from(len) else {
-            return malformed("entry length too large");
-        };
-        if len < HDR_LEN {
-            return malformed("entry shorter than its header");
-        }
-        let Some(next) = offset.checked_add(len).filter(|&next| next <= end)
-        else {
-            return malformed("entry extends past the log");
-        };
-
-        self.off = next;
-        Some(Ok(Entry { offset, id, data: &self.log[offset + HDR_LEN..next] }))
-    }
+/// A length, an identifier, and the data that the length covers
+/// (`wdc_vsd_t`). The log is a record whose identifier is the log version
+/// and whose data holds the entries. Each entry is a record.
+struct Record<'a> {
+    id: u32,
+    data: &'a [u8],
 }
 
-fn u32_at(b: &[u8], off: usize) -> Option<u32> {
-    const LEN: usize = std::mem::size_of::<u32>();
-    // `None` if the range is out of bounds.
-    let bytes = b.get(off..off + LEN)?;
-    // A slice of `LEN` bytes always converts. `ok()?` avoids a panic site.
-    let bytes = <[u8; LEN]>::try_from(bytes).ok()?;
-    Some(u32::from_le_bytes(bytes))
+/// Returns the record at the start of `input`, or the reason that it is
+/// malformed.
+fn record<'a>(input: &mut &'a [u8]) -> Result<Record<'a>, &'static str> {
+    let len = le_u32.parse_next(input).map_err(|()| "truncated length")?;
+    let id = le_u32.parse_next(input).map_err(|()| "truncated identifier")?;
+    let data_len =
+        len.checked_sub(HDR_LEN).ok_or("length shorter than the header")?;
+    let data = take(data_len)
+        .parse_next(input)
+        .map_err(|()| "length extends past the data")?;
+    Ok(Record { id, data })
 }
 
-/// The contents of a counted byte string (`wdc_cbs_t`): a `u32` length
-/// followed by that many bytes and any padding.
-pub(super) fn cbs(data: &[u8]) -> Option<&[u8]> {
-    // The data follows the `u32` length.
-    const BASE: usize = std::mem::size_of::<u32>();
-    let len = usize::try_from(u32_at(data, 0)?).ok()?;
-    let end = len.checked_add(BASE)?;
-    data.get(BASE..end)
+/// A counted byte string (`wdc_cbs_t`).
+pub(super) struct CountedBytes<'a> {
+    pub contents: &'a [u8],
+    /// The bytes that follow the contents.
+    pub padding: &'a [u8],
+}
+
+/// Returns the counted byte string that `data` holds, which is a `u32`
+/// length followed by that many bytes of contents.
+pub(super) fn cbs(mut data: &[u8]) -> Option<CountedBytes<'_>> {
+    let contents: Result<_, ()> = length_take(le_u32).parse_next(&mut data);
+    Some(CountedBytes { contents: contents.ok()?, padding: data })
 }
 
 #[cfg(test)]
@@ -122,12 +107,10 @@ mod tests {
         // A version 3 log with a 4-byte entry and an empty one, then data
         // past the log's length.
         let buf = log(&[28, 3, 12, 0x10, 7, 8, 0x20, 0xffff_ffff]);
-        let (version, entries) = entries(&buf).unwrap();
+        let Log { version, entries } = parse(&buf).unwrap();
         assert_eq!(version, 3);
-        let entries: Vec<_> = entries
-            .map(|e| e.unwrap())
-            .map(|e| (e.offset, e.id, e.data.to_vec()))
-            .collect();
+        let entries: Vec<_> =
+            entries.iter().map(|e| (e.offset, e.id, e.data.to_vec())).collect();
         assert_eq!(
             entries,
             [(8, 0x10, 7u32.to_le_bytes().to_vec()), (20, 0x20, vec![])]
@@ -135,18 +118,46 @@ mod tests {
     }
 
     #[test]
-    fn ends_after_a_malformed_entry() {
-        // The second entry's length runs past the log.
-        let buf = log(&[28, 0, 12, 0x10, 7, 12, 0x20]);
-        let (_, mut entries) = entries(&buf).unwrap();
-        assert!(entries.next().unwrap().is_ok());
+    fn reports_where_and_why_a_log_is_malformed() {
+        let cases: [(&[u32], usize, &str); 6] = [
+            // The log header is cut off after its length.
+            (&[8], 0, "truncated identifier"),
+            // The log's length is less than its own header.
+            (&[4, 0], 0, "length shorter than the header"),
+            // The log's length is more than the bytes read.
+            (&[12, 0], 0, "length extends past the data"),
+            // The entry is cut off after its length.
+            (&[12, 0, 8], 8, "truncated identifier"),
+            // The entry's length is less than its own header.
+            (&[16, 0, 4, 0x10], 8, "length shorter than the header"),
+            // The second entry's length runs past the log.
+            (
+                &[28, 0, 12, 0x10, 7, 12, 0x20],
+                20,
+                "length extends past the data",
+            ),
+        ];
+        for (words, offset, reason) in cases {
+            assert_eq!(
+                parse(&log(words)).err(),
+                Some(Malformed { offset, reason }),
+                "{words:?}"
+            );
+        }
+        // Fewer than four bytes cannot hold the log's length.
         assert_eq!(
-            entries.next().unwrap().err(),
-            Some(Malformed {
-                offset: 20,
-                reason: "entry extends past the log"
-            })
+            parse(&[0x08, 0x00]).err(),
+            Some(Malformed { offset: 0, reason: "truncated length" })
         );
-        assert!(entries.next().is_none());
+    }
+
+    #[test]
+    fn splits_a_counted_byte_string() {
+        let CountedBytes { contents, padding } =
+            cbs(b"\x02\0\0\0hi\0\0").unwrap();
+        assert_eq!(contents, b"hi");
+        assert_eq!(padding, b"\0\0");
+        // The length runs past the data.
+        assert!(cbs(b"\x09\0\0\0hi\0\0").is_none());
     }
 }

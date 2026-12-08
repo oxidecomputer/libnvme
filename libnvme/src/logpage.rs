@@ -40,7 +40,7 @@ impl<'a> Drop for NvmeLogDisc<'a> {
 
 /// The largest log page we will fetch: the illumos nvme driver's limit on the
 /// size of a log page (`nvme_log_page_max_size` in
-/// `uts/common/io/nvme/nvme_validate.c`, 1 MiB). A larger size reported by a
+/// `uts/common/io/nvme/nvme_validate.c`). A larger size reported by a
 /// device can not be read, so return an error before allocating a buffer for
 /// it.
 pub(crate) const LOG_PAGE_MAX_SIZE: usize = 1024 * 1024;
@@ -48,7 +48,7 @@ pub(crate) const LOG_PAGE_MAX_SIZE: usize = 1024 * 1024;
 /// Errors from [`Controller::get_logpage_bytes`].
 pub(crate) enum LogPageBytesError {
     Controller(NvmeControllerError),
-    TooLarge { size: usize, max: usize },
+    TooLarge { size: usize },
 }
 
 impl From<NvmeControllerError> for LogPageBytesError {
@@ -190,10 +190,7 @@ impl<'a> Controller<'a> {
     ) -> Result<Vec<u8>, LogPageBytesError> {
         let LogPageInfo { size, req } = self.get_logpage(name)?;
         if size > LOG_PAGE_MAX_SIZE {
-            return Err(LogPageBytesError::TooLarge {
-                size,
-                max: LOG_PAGE_MAX_SIZE,
-            });
+            return Err(LogPageBytesError::TooLarge { size });
         }
         let mut buf = vec![0u8; size];
         self.check_result(

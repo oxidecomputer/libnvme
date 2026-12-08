@@ -7,7 +7,7 @@ use std::mem;
 use bitfield_struct::bitfield;
 use libnvme_sys::{identify::nvme_uint128_t, nvme::*};
 use thiserror::Error;
-use zerocopy::FromBytes;
+use zerocopy::{FromBytes, SizeError};
 
 use crate::{
     controller::{Controller, NvmeControllerError},
@@ -15,52 +15,6 @@ use crate::{
     logpage::{LogPageBytesError, LogPageName},
     temperature::Temperature,
 };
-
-/// `hl_crit_warn` of the SMART / Health log page.
-#[bitfield(u8)]
-struct HlCritWarn {
-    /// available space too low
-    #[bits(1, access = RO)]
-    cw_avail: u8,
-    /// temperature too high
-    #[bits(1, access = RO)]
-    cw_temp: u8,
-    /// degraded reliability
-    #[bits(1, access = RO)]
-    cw_reliab: u8,
-    /// media is read-only
-    #[bits(1, access = RO)]
-    cw_readonly: u8,
-    /// volatile memory backup failed
-    #[bits(1, access = RO)]
-    cw_volatile: u8,
-    /// Persistent Memory Region R/O (1.4)
-    #[bits(1, access = RO)]
-    cw_pmrro: u8,
-    /// Indeterminate Personality State (2.3)
-    #[bits(1, access = RO)]
-    cw_ips: u8,
-    #[bits(1)]
-    __: u8, // cw_rsvd
-}
-
-/// `hl_ecgcws` of the SMART / Health log page.
-#[bitfield(u8)]
-struct HlEcgcws {
-    /// Endurance Group available spare low (1.4)
-    #[bits(1, access = RO)]
-    ecgws_egascbt: u8,
-    #[bits(1)]
-    __: u8, // ecgws_rsvd1
-    /// Endurance Group degraded reliability (1.4)
-    #[bits(1, access = RO)]
-    ecgws_egdr: u8,
-    /// Endurance Group read-only (1.4)
-    #[bits(1, access = RO)]
-    ecgws_egro: u8,
-    #[bits(4)]
-    __: u8, // ecgws_rsvd
-}
 
 /// The Critical Warning field of the SMART / Health log page. Each is `true`
 /// if that warning is raised.
@@ -88,6 +42,34 @@ pub struct CriticalWarnings {
     pub indeterminate_personality_state: Option<bool>,
 }
 
+/// `hl_crit_warn` of the SMART / Health log page.
+#[bitfield(u8)]
+struct HlCritWarn {
+    /// available space too low
+    #[bits(1, access = RO)]
+    cw_avail: u8,
+    /// temperature too high
+    #[bits(1, access = RO)]
+    cw_temp: u8,
+    /// degraded reliability
+    #[bits(1, access = RO)]
+    cw_reliab: u8,
+    /// media is read-only
+    #[bits(1, access = RO)]
+    cw_readonly: u8,
+    /// volatile memory backup failed
+    #[bits(1, access = RO)]
+    cw_volatile: u8,
+    /// Persistent Memory Region R/O (1.4)
+    #[bits(1, access = RO)]
+    cw_pmrro: u8,
+    /// Indeterminate Personality State (2.3)
+    #[bits(1, access = RO)]
+    cw_ips: u8,
+    #[bits(1)]
+    _cw_rsvd: u8,
+}
+
 /// The Endurance Group Critical Warning Summary field of the SMART / Health
 /// log page (1.4). Each is `true` if that warning is raised for one or more
 /// Endurance Groups.
@@ -102,6 +84,24 @@ pub struct EnduranceGroupWarnings {
     /// Namespaces have been placed in read-only mode, other than by a change
     /// in their write protection state.
     pub read_only: bool,
+}
+
+/// `hl_ecgcws` of the SMART / Health log page.
+#[bitfield(u8)]
+struct HlEcgcws {
+    /// Endurance Group available spare low (1.4)
+    #[bits(1, access = RO)]
+    ecgws_egascbt: u8,
+    #[bits(1)]
+    _ecgws_rsvd1: u8,
+    /// Endurance Group degraded reliability (1.4)
+    #[bits(1, access = RO)]
+    ecgws_egdr: u8,
+    /// Endurance Group read-only (1.4)
+    #[bits(1, access = RO)]
+    ecgws_egro: u8,
+    #[bits(4)]
+    _ecgws_rsvd: u8,
 }
 
 /// Serializes a `u128` as a decimal string. serde can't carry a `u128`
@@ -332,7 +332,7 @@ impl<'a> Controller<'a> {
             self.get_logpage_bytes(LogPageName::Health).map_err(
                 |e| match e {
                     LogPageBytesError::Controller(e) => e.into(),
-                    LogPageBytesError::TooLarge { size, .. } => {
+                    LogPageBytesError::TooLarge { size } => {
                         HealthLogPageError::UnexpectedSize {
                             size,
                             expected_size,
@@ -340,13 +340,12 @@ impl<'a> Controller<'a> {
                     }
                 },
             )?;
-        let logpage =
-            nvme_health_log_t::read_from_bytes(&buf).map_err(|_| {
-                HealthLogPageError::UnexpectedSize {
-                    size: buf.len(),
-                    expected_size,
-                }
-            })?;
+        let logpage = nvme_health_log_t::read_from_bytes(&buf).map_err(
+            |_: SizeError<_, _>| HealthLogPageError::UnexpectedSize {
+                size: buf.len(),
+                expected_size,
+            },
+        )?;
         Ok(HealthLogPage::init(logpage, &ctx))
     }
 }
@@ -366,7 +365,7 @@ mod tests {
         cctemp: Temperature::from_kelvin(353),
     };
 
-    fn u128(v: u64) -> nvme_uint128_t {
+    fn nvme_u128(v: u64) -> nvme_uint128_t {
         nvme_uint128_t { lo: v, hi: 0 }
     }
 
@@ -376,14 +375,14 @@ mod tests {
         log.hl_temp = 47 + 273;
         log.hl_avail_spare = 100;
         log.hl_avail_spare_thr = 10;
-        log.hl_data_read = u128(27_300);
-        log.hl_data_write = u128(33_600);
-        log.hl_host_read = u128(1_957_633);
-        log.hl_host_write = u128(1_526_967);
-        log.hl_ctrl_busy = u128(2);
-        log.hl_power_cycles = u128(15);
-        log.hl_power_on_hours = u128(234);
-        log.hl_unsafe_shutdn = u128(14);
+        log.hl_data_read = nvme_u128(27_300);
+        log.hl_data_write = nvme_u128(33_600);
+        log.hl_host_read = nvme_u128(1_957_633);
+        log.hl_host_write = nvme_u128(1_526_967);
+        log.hl_ctrl_busy = nvme_u128(2);
+        log.hl_power_cycles = nvme_u128(15);
+        log.hl_power_on_hours = nvme_u128(234);
+        log.hl_unsafe_shutdn = nvme_u128(14);
         log.hl_temp_sensor_1 = 61 + 273;
         log.hl_temp_sensor_2 = 53 + 273;
         log.hl_temp_sensor_3 = 43 + 273;
@@ -459,7 +458,7 @@ mod tests {
             let mut log = micron_sample();
             log.hl_crit_warn = bits;
             let cw = HealthLogPage::init(log, &ctx).critical_warnings;
-            assert_eq!(cw, expected, "hl_crit_warn = {bits:#04x}");
+            assert_eq!(cw, expected, "hl_crit_warn = 0x{bits:02x}");
         }
     }
 
@@ -488,7 +487,7 @@ mod tests {
             let mut log = micron_sample();
             log.hl_ecgcws = bits;
             let eg = HealthLogPage::init(log, &CTX).endurance_group_warnings;
-            assert_eq!(eg, Some(expected), "hl_ecgcws = {bits:#04x}");
+            assert_eq!(eg, Some(expected), "hl_ecgcws = 0x{bits:02x}");
         }
     }
 
@@ -552,8 +551,8 @@ mod tests {
 
     #[test]
     fn data_units() {
-        assert_eq!(data_units_to_bytes(u128(0)), 0);
-        assert_eq!(data_units_to_bytes(u128(1)), 512_000);
+        assert_eq!(data_units_to_bytes(nvme_u128(0)), 0);
+        assert_eq!(data_units_to_bytes(nvme_u128(1)), 512_000);
         let max = nvme_uint128_t { lo: u64::MAX, hi: u64::MAX };
         assert_eq!(data_units_to_bytes(max), u128::MAX);
     }

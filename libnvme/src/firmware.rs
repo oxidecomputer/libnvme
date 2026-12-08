@@ -7,7 +7,7 @@ use std::mem;
 use bitfield_struct::bitfield;
 use libnvme_sys::nvme::*;
 use thiserror::Error;
-use zerocopy::{FromBytes, IntoBytes};
+use zerocopy::{FromBytes, IntoBytes, SizeError};
 
 use crate::{
     controller::{Controller, NvmeControllerError, WriteLockedController},
@@ -25,12 +25,12 @@ struct ActiveFirmwareInfo {
     #[bits(3, access = RO)]
     fw_afi: u8,
     #[bits(1)]
-    __: u8, // fw_rsvd1
+    _fw_rsvd1: u8,
     /// Next Active Firmware Slot
     #[bits(3, access = RO)]
     fw_next: u8,
     #[bits(1)]
-    __: u8, // fw_rsvd2
+    _fw_rsvd2: u8,
 }
 
 #[derive(Debug, Error)]
@@ -132,18 +132,6 @@ impl FirmwareLogPage {
         }
     }
 
-    /// The firmware version in the slot the controller will activate at the
-    /// next Controller Level Reset. That can be the active slot: an image
-    /// committed to it replaces the running firmware at the next reset.
-    ///
-    /// Returns `None` when the controller doesn't say which slot comes next,
-    /// or when that slot is empty.
-    pub fn next_version(&self) -> Option<&str> {
-        let next = self.next_active_slot?;
-        let slot = NvmeSlot::try_from(next).ok()?;
-        self.get_slot_version(slot).ok().flatten()
-    }
-
     /// Returns an iterator over the firmware slots.
     ///
     /// The iterator yields a `Some(String)` if the slot has a firmware version
@@ -186,18 +174,17 @@ impl<'a> Controller<'a> {
         let buf = self.get_logpage_bytes(LogPageName::Firmware).map_err(
             |e| match e {
                 LogPageBytesError::Controller(e) => e.into(),
-                LogPageBytesError::TooLarge { size, .. } => {
+                LogPageBytesError::TooLarge { size } => {
                     FirmwareLogPageError::UnexpectedSize { size, expected_size }
                 }
             },
         )?;
-        let logpage =
-            nvme_fwslot_log_t::read_from_bytes(&buf).map_err(|_| {
-                FirmwareLogPageError::UnexpectedSize {
-                    size: buf.len(),
-                    expected_size,
-                }
-            })?;
+        let logpage = nvme_fwslot_log_t::read_from_bytes(&buf).map_err(
+            |_: SizeError<_, _>| FirmwareLogPageError::UnexpectedSize {
+                size: buf.len(),
+                expected_size,
+            },
+        )?;
         let controller_info = self.get_info()?;
         let identify = controller_info.get_controller_info_identify();
         Ok(FirmwareLogPage::init(&identify, logpage))
@@ -357,36 +344,6 @@ impl<'ctrl> FirmwareCommitRequestBuilder<'ctrl> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sample(
-        active_slot: u8,
-        next_active_slot: Option<u8>,
-    ) -> FirmwareLogPage {
-        FirmwareLogPage {
-            active_slot,
-            next_active_slot,
-            slot1_is_read_only: false,
-            number_of_slots: 3,
-            firmware_slot_versions: vec![
-                Some("R1410004".to_string()),
-                Some("R1410005".to_string()),
-                None,
-            ],
-        }
-    }
-
-    #[test]
-    fn next_version() {
-        // The controller doesn't say which slot is next.
-        assert_eq!(sample(1, None).next_version(), None);
-        // The next slot is the active slot.
-        assert_eq!(sample(1, Some(1)).next_version(), Some("R1410004"));
-        // A different slot is next.
-        assert_eq!(sample(1, Some(2)).next_version(), Some("R1410005"));
-        // The next slot is empty or doesn't exist.
-        assert_eq!(sample(1, Some(3)).next_version(), None);
-        assert_eq!(sample(1, Some(5)).next_version(), None);
-    }
 
     #[test]
     fn active_firmware_info_bits() {

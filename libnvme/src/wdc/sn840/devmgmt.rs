@@ -10,12 +10,16 @@
 //! `sys/nvme/wdc_sn840.h`, whose names the fields below use.
 
 use thiserror::Error;
+use winnow::{
+    binary::{le_u32, le_u64},
+    Parser,
+};
 
 use crate::{
     controller::{Controller, NvmeControllerError},
-    logpage::LogPageBytesError,
+    logpage::{LogPageBytesError, LOG_PAGE_MAX_SIZE},
     wdc::{
-        devmgmt::{self, cbs},
+        devmgmt::{self, cbs, CountedBytes},
         sn840::{EolState, Sn840LogPage},
     },
 };
@@ -178,8 +182,7 @@ impl UnknownValue {
 /// Decode `data` as a WDC counted byte string, strictly: it must hold
 /// printable text and nothing but zero padding to a 4-byte boundary.
 fn cbs_text(data: &[u8]) -> Option<String> {
-    let text = cbs(data)?;
-    let padding = &data[4 + text.len()..];
+    let CountedBytes { contents: text, padding } = cbs(data)?;
     let text = text.strip_suffix(&[0]).unwrap_or(text);
     if text.is_empty()
         || padding.len() > 3
@@ -200,24 +203,25 @@ pub enum DevMgmtError {
     )]
     Malformed { offset: usize, reason: &'static str },
     #[error(
-        "device manageability log is {size} bytes, more than the {max} \
-         byte maximum"
+        "device manageability log too large (size: {size}, maximum: \
+         {LOG_PAGE_MAX_SIZE})"
     )]
-    TooLarge { size: usize, max: usize },
+    TooLarge { size: usize },
 }
 
 /// The value of a `uint32_t` entry, whose data must be exactly that.
-fn u32_value(data: &[u8]) -> Option<u32> {
-    Some(u32::from_le_bytes(data.try_into().ok()?))
+fn le_u32_value(data: &[u8]) -> Option<u32> {
+    le_u32::<_, ()>.parse(data).ok()
 }
 
 /// The value of a `uint64_t` entry, whose data must be exactly that.
-fn u64_value(data: &[u8]) -> Option<u64> {
-    Some(u64::from_le_bytes(data.try_into().ok()?))
+fn le_u64_value(data: &[u8]) -> Option<u64> {
+    le_u64::<_, ()>.parse(data).ok()
 }
 
 fn cbs_str(data: &[u8]) -> Option<String> {
-    Some(String::from_utf8_lossy(cbs(data)?).trim_end_matches('\0').to_string())
+    let text = String::from_utf8_lossy(cbs(data)?.contents);
+    Some(text.trim_end_matches('\0').to_string())
 }
 
 impl DevMgmtLog {
@@ -228,10 +232,10 @@ impl DevMgmtLog {
             DevMgmtError::Malformed { offset, reason }
         };
 
-        let (version, entries) = devmgmt::entries(buf).map_err(malformed)?;
+        let devmgmt::Log { version, entries } =
+            devmgmt::parse(buf).map_err(malformed)?;
         let mut log = DevMgmtLog { version, ..Default::default() };
         for entry in entries {
-            let entry = entry.map_err(malformed)?;
             if !log.set(entry.id, entry.data) {
                 return Err(DevMgmtError::Malformed {
                     offset: entry.offset,
@@ -251,49 +255,51 @@ impl DevMgmtLog {
             *field = value;
             field.is_some()
         }
-        let bytes = |data| cbs(data).map(<[u8]>::to_vec);
+        let bytes = |data| cbs(data).map(|cbs| cbs.contents.to_vec());
         match id {
-            0x01 => put(&mut self.id, u32_value(data)),
+            0x01 => put(&mut self.id, le_u32_value(data)),
             0x02 => put(&mut self.uefi_ver, cbs_str(data)),
             0x03 => put(&mut self.sbl_ver, cbs_str(data)),
-            0x04 => put(&mut self.def_user_cap, u64_value(data)),
-            0x05 => put(&mut self.max_user_cap, u64_value(data)),
-            0x06 => put(&mut self.min_user_cap, u64_value(data)),
+            0x04 => put(&mut self.def_user_cap, le_u64_value(data)),
+            0x05 => put(&mut self.max_user_cap, le_u64_value(data)),
+            0x06 => put(&mut self.min_user_cap, le_u64_value(data)),
             0x07 => put(&mut self.name, cbs_str(data)),
             0x08 => put(&mut self.log_sup, bytes(data)),
             0x09 => put(&mut self.feat_sup, bytes(data)),
-            0x0a => put(&mut self.form_factor, u32_value(data)),
-            0x0b => put(&mut self.resize_gran, u64_value(data)),
-            0x0c => put(&mut self.ns_alloc_size, u64_value(data)),
-            0x0d => put(&mut self.ns_reg_avail, u64_value(data)),
-            0x0e => put(&mut self.raw_nvm, u64_value(data)),
-            0x0f => put(&mut self.port_cfg_sts, u32_value(data)),
+            0x0a => put(&mut self.form_factor, le_u32_value(data)),
+            0x0b => put(&mut self.resize_gran, le_u64_value(data)),
+            0x0c => put(&mut self.ns_alloc_size, le_u64_value(data)),
+            0x0d => put(&mut self.ns_reg_avail, le_u64_value(data)),
+            0x0e => put(&mut self.raw_nvm, le_u64_value(data)),
+            0x0f => put(&mut self.port_cfg_sts, le_u32_value(data)),
             0x10 => put(&mut self.mpn, cbs_str(data)),
             0x11 => put(&mut self.sn, cbs_str(data)),
-            0x12 => put(&mut self.def_ns_attrs, u32_value(data)),
+            0x12 => put(&mut self.def_ns_attrs, le_u32_value(data)),
             0x13 => put(&mut self.git_descr, cbs_str(data)),
             0x14 => put(&mut self.smb_bl, cbs_str(data)),
-            0x15 => put(&mut self.cust_id, u32_value(data)),
+            0x15 => put(&mut self.cust_id, le_u32_value(data)),
             0x16 => put(&mut self.prod_desc, cbs_str(data)),
             0x17 => put(&mut self.tmm_ver, cbs_str(data)),
-            0x18 => {
-                put(&mut self.therm_throt_sts, u32_value(data).map(Into::into))
-            }
-            0x19 => put(&mut self.assert_dump, u32_value(data)),
-            0x1a => put(&mut self.cust_eol_sts, u32_value(data)),
-            0x1b => put(&mut self.ifs_eol_sts, u32_value(data)),
-            0x1c => {
-                put(&mut self.cust_eol_state, u32_value(data).map(Into::into))
-            }
+            0x18 => put(
+                &mut self.therm_throt_sts,
+                le_u32_value(data).map(Into::into),
+            ),
+            0x19 => put(&mut self.assert_dump, le_u32_value(data)),
+            0x1a => put(&mut self.cust_eol_sts, le_u32_value(data)),
+            0x1b => put(&mut self.ifs_eol_sts, le_u32_value(data)),
+            0x1c => put(
+                &mut self.cust_eol_state,
+                le_u32_value(data).map(Into::into),
+            ),
             0x1d => {
-                put(&mut self.ifs_eol_state, u32_value(data).map(Into::into))
+                put(&mut self.ifs_eol_state, le_u32_value(data).map(Into::into))
             }
-            0x1e => put(&mut self.fcr, u32_value(data)),
-            0x1f => put(&mut self.vca_bpc_rev, u32_value(data)),
-            0x20 => put(&mut self.vca_bpc_min_rev, u32_value(data)),
-            0x21 => put(&mut self.vca_bpc_rst_seq, u32_value(data)),
-            0x22 => put(&mut self.vca_tpc_rst_seq, u32_value(data)),
-            0x23 => put(&mut self.vca_tpc_fss_seq, u32_value(data)),
+            0x1e => put(&mut self.fcr, le_u32_value(data)),
+            0x1f => put(&mut self.vca_bpc_rev, le_u32_value(data)),
+            0x20 => put(&mut self.vca_bpc_min_rev, le_u32_value(data)),
+            0x21 => put(&mut self.vca_bpc_rst_seq, le_u32_value(data)),
+            0x22 => put(&mut self.vca_tpc_rst_seq, le_u32_value(data)),
+            0x23 => put(&mut self.vca_tpc_fss_seq, le_u32_value(data)),
             _ => {
                 let value = UnknownValue::decode(data);
                 if !matches!(&value, UnknownValue::Text(t) if t == UNSET_CUSTOMER_ID)
@@ -318,8 +324,8 @@ impl<'a> Controller<'a> {
             .get_logpage_bytes(Sn840LogPage::DevMgmt.into())
             .map_err(|e| match e {
                 LogPageBytesError::Controller(e) => e.into(),
-                LogPageBytesError::TooLarge { size, max } => {
-                    DevMgmtError::TooLarge { size, max }
+                LogPageBytesError::TooLarge { size } => {
+                    DevMgmtError::TooLarge { size }
                 }
             })?;
         DevMgmtLog::parse(&buf)

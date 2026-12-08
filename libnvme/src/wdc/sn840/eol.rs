@@ -4,57 +4,57 @@
 
 //! The WDC EOL log page (`wdc/eol`, log identifier c0h), supported by the
 //! Ultrastar DC SN840.
-//!
-//! The layout is `wdc_vul_sn840_eol_t` from illumos `sys/nvme/wdc_sn840.h`,
-//! a packed 118-byte structure. libnvme rounds the log size up to a multiple
-//! of 4 bytes, so 120 bytes are read.
 
 use std::mem;
 
 use libnvme_sys::nvme::wdc_vul_sn840_eol_t;
 use thiserror::Error;
-use zerocopy::FromBytes;
+use zerocopy::{FromBytes, SizeError};
 
 use crate::{
     controller::{Controller, NvmeControllerError},
-    logpage::LogPageBytesError,
+    logpage::{LogPageBytesError, LOG_PAGE_MAX_SIZE},
     wdc::sn840::Sn840LogPage,
 };
 
-/// Size of `wdc_vul_sn840_eol_t`.
 const EOL_LOG_LEN: usize = mem::size_of::<wdc_vul_sn840_eol_t>();
 
-/// The decoded EOL log page. Field names follow nvmeadm's descriptions; the
-/// illumos field name is given for each.
+/// The decoded End of Life (EOL) log page. It reports how much of the
+/// drive's rated endurance is used, and counts of reallocated blocks and of
+/// program and erase failures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct EolLog {
-    /// Reallocated block count (`eol_rbc`).
+    /// The number of NAND blocks that the drive has retired and replaced
+    /// with spare blocks (illumos: `eol_rbc`).
     pub reallocated_block_count: u32,
-    /// Write amplification factor (`eol_waf`).
+    /// illumos: `eol_waf`.
     pub write_amplification_factor: u32,
-    /// Percentage of rated life remaining (`eol_plr`).
+    /// Percentage of rated endurance life remaining (illumos: `eol_plr`).
     ///
-    /// This is signed: once a drive passes its rated endurance it reports
-    /// how far past it is as a negative value, e.g. -57 for a drive at 157%
-    /// of its rated life.
+    /// A negative value is the percentage by which the drive has exceeded
+    /// its rated endurance. For example, -57 means the drive is at 157% of
+    /// its rated endurance.
     pub percentage_life_remaining: i32,
-    /// Program fail count (`eol_pfc`).
+    /// The number of NAND program (page write) operations that have failed
+    /// (illumos: `eol_pfc`).
     pub program_fail_count: u32,
-    /// Erase fail count (`eol_efc`).
+    /// The number of NAND block erase operations that have failed
+    /// (illumos: `eol_efc`).
     pub erase_fail_count: u32,
-    /// Vendor data (`eol_vendor`).
+    /// illumos: `eol_vendor`.
     pub vendor_data: u32,
-    /// Customer EOL status, the percentage of rated life used
-    /// (`eol_cust_sts`).
+    /// Percentage of rated endurance used by the customer area, which is
+    /// the flash that holds host data (illumos: `eol_cust_sts`).
     pub customer_eol_status: u16,
-    /// System area EOL status, the percentage of rated life used
-    /// (`eol_sys_sts`).
+    /// Percentage of rated endurance used by the system area, which is the
+    /// flash that the drive reserves for its own data (illumos:
+    /// `eol_sys_sts`).
     pub system_area_eol_status: u16,
-    /// Customer EOL state (`eol_cust_state`).
+    /// illumos: `eol_cust_state`.
     pub customer_eol_state: EolState,
-    /// System area EOL state (`eol_sys_state`).
+    /// illumos: `eol_sys_state`.
     pub system_area_eol_state: EolState,
 }
 
@@ -99,31 +99,49 @@ impl From<u32> for EolState {
 pub enum EolError {
     #[error(transparent)]
     ControllerError(#[from] NvmeControllerError),
-    #[error("EOL log is {len} bytes, shorter than the {EOL_LOG_LEN} expected")]
-    TooShort { len: usize },
-    #[error("EOL log is {size} bytes, more than the {max} byte maximum")]
-    TooLarge { size: usize, max: usize },
+    #[error("EOL log too small (size: {size}, expected: {EOL_LOG_LEN})")]
+    TooSmall { size: usize },
+    #[error("EOL log too large (size: {size}, maximum: {LOG_PAGE_MAX_SIZE})")]
+    TooLarge { size: usize },
 }
 
 impl EolLog {
     /// Decode a raw EOL log page.
     pub fn parse(buf: &[u8]) -> Result<Self, EolError> {
-        let Ok((eol, _)) = wdc_vul_sn840_eol_t::read_from_prefix(buf) else {
-            return Err(EolError::TooShort { len: buf.len() });
-        };
+        // The buffer can be longer than the struct because log pages are
+        // read in units of 4 bytes.
+        let (eol, _) = wdc_vul_sn840_eol_t::read_from_prefix(buf).map_err(
+            |_: SizeError<_, _>| EolError::TooSmall { size: buf.len() },
+        )?;
+        let wdc_vul_sn840_eol_t {
+            eol_rsvd0: _,
+            eol_rbc,
+            eol_rsvd1: _,
+            eol_waf,
+            eol_plr,
+            eol_rsvd2: _,
+            eol_pfc,
+            eol_efc,
+            eol_rss3: _,
+            eol_vendor,
+            eol_cust_sts,
+            eol_sys_sts,
+            eol_cust_state,
+            eol_sys_state,
+        } = eol;
         Ok(EolLog {
-            reallocated_block_count: eol.eol_rbc,
-            write_amplification_factor: eol.eol_waf,
-            // Defined as unsigned, but SN840s report a signed value once past
-            // their rated endurance; it matches 100 - `eol_cust_sts`.
-            percentage_life_remaining: eol.eol_plr.cast_signed(),
-            program_fail_count: eol.eol_pfc,
-            erase_fail_count: eol.eol_efc,
-            vendor_data: eol.eol_vendor,
-            customer_eol_status: eol.eol_cust_sts,
-            system_area_eol_status: eol.eol_sys_sts,
-            customer_eol_state: eol.eol_cust_state.into(),
-            system_area_eol_state: eol.eol_sys_state.into(),
+            reallocated_block_count: eol_rbc,
+            write_amplification_factor: eol_waf,
+            // illumos defines `eol_plr` as unsigned, but a drive past its
+            // rated endurance reports a negative value.
+            percentage_life_remaining: eol_plr.cast_signed(),
+            program_fail_count: eol_pfc,
+            erase_fail_count: eol_efc,
+            vendor_data: eol_vendor,
+            customer_eol_status: eol_cust_sts,
+            system_area_eol_status: eol_sys_sts,
+            customer_eol_state: eol_cust_state.into(),
+            system_area_eol_state: eol_sys_state.into(),
         })
     }
 }
@@ -138,8 +156,8 @@ impl<'a> Controller<'a> {
             self.get_logpage_bytes(Sn840LogPage::Eol.into()).map_err(|e| {
                 match e {
                     LogPageBytesError::Controller(e) => e.into(),
-                    LogPageBytesError::TooLarge { size, max } => {
-                        EolError::TooLarge { size, max }
+                    LogPageBytesError::TooLarge { size } => {
+                        EolError::TooLarge { size }
                     }
                 }
             })?;
@@ -152,7 +170,7 @@ mod tests {
     use super::*;
 
     /// `nvmeadm get-logpage nvme11 wdc/eol` from an SN840 at 157% of its
-    /// rated life, as the 120 bytes libnvme reads.
+    /// rated life.
     const NVME11: &[u8] = &[
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -199,7 +217,7 @@ mod tests {
     fn rejects_short_log() {
         assert!(matches!(
             EolLog::parse(&NVME11[..117]),
-            Err(EolError::TooShort { len: 117 })
+            Err(EolError::TooSmall { size: 117 })
         ));
         // The unpadded structure is enough.
         assert!(EolLog::parse(&NVME11[..EOL_LOG_LEN]).is_ok());
