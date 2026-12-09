@@ -239,7 +239,7 @@ impl DevMgmtLog {
         };
 
         let devmgmt::Log { version, entries } =
-            devmgmt::parse(buf).map_err(malformed)?;
+            devmgmt::Log::parse(buf).map_err(malformed)?;
         let mut log = DevMgmtLog {
             version,
             id: None,
@@ -281,6 +281,7 @@ impl DevMgmtLog {
             repeated_identifiers: BTreeSet::new(),
         };
         for entry in entries {
+            let entry = entry.map_err(malformed)?;
             match log.set(entry.id, entry.data) {
                 SetOutcome::Stored => {}
                 SetOutcome::Replaced => {
