@@ -16,6 +16,37 @@ use crate::{
     temperature::Temperature,
 };
 
+/// A value from a field that NVMe version `MAJOR.MINOR` added to the log
+/// page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
+pub enum VersionGated<T, const MAJOR: u16, const MINOR: u16> {
+    Supported(T),
+    /// The controller's NVMe version is before `MAJOR.MINOR`.
+    Unsupported,
+}
+
+impl<T, const MAJOR: u16, const MINOR: u16> VersionGated<T, MAJOR, MINOR> {
+    /// The NVMe version that added the field.
+    pub const ADDED_IN: NvmeVersion =
+        NvmeVersion { major: MAJOR, minor: MINOR };
+
+    /// Returns `Supported(value)` if `version` is at least
+    /// [`Self::ADDED_IN`], and `Unsupported` otherwise.
+    fn new(version: NvmeVersion, value: T) -> Self {
+        if version >= Self::ADDED_IN {
+            Self::Supported(value)
+        } else {
+            Self::Unsupported
+        }
+    }
+}
+
 /// The Critical Warning field of the SMART / Health log page. Each is `true`
 /// if that warning is raised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,13 +64,11 @@ pub struct CriticalWarnings {
     /// Volatile memory backup device has failed. A controller can raise
     /// this without advertising a volatile write cache.
     pub volatile_memory_backup_failed: bool,
-    /// Persistent Memory Region has become read-only or unreliable. `None`
-    /// if the controller's NVMe version is before 1.4.
-    pub persistent_memory_region_read_only: Option<bool>,
+    /// Persistent Memory Region has become read-only or unreliable.
+    pub persistent_memory_region_read_only: VersionGated<bool, 1, 4>,
     /// A change to a personality's settings did not complete and could not be
-    /// reverted, leaving them in an indeterminate state. `None` if the
-    /// controller's NVMe version is before 2.3.
-    pub indeterminate_personality_state: Option<bool>,
+    /// reverted, leaving them in an indeterminate state.
+    pub indeterminate_personality_state: VersionGated<bool, 2, 3>,
 }
 
 /// `hl_crit_warn` of the SMART / Health log page.
@@ -127,10 +156,10 @@ mod u128_string {
 
 /// The SMART / Health log page for an NVMe controller.
 ///
-/// Data units are converted to bytes. A field
-/// that isn't meaningful for this controller, by its NVMe version or Identify
-/// data, is `None`, following `nvme_print_health_log()` in illumos
-/// `cmd/nvmeadm/nvmeadm_print.c`.
+/// Data units are converted to bytes. A field added by an NVMe version later
+/// than the controller's is [`VersionGated::Unsupported`]. A value that the
+/// controller's Identify data makes meaningless is `None`. Both follow
+/// `nvme_print_health_log()` in illumos `cmd/nvmeadm/nvmeadm_print.c`.
 ///
 /// With the `serde` feature, the `u128` counters serialize as decimal
 /// strings.
@@ -139,9 +168,8 @@ mod u128_string {
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct HealthLogPage {
     pub critical_warnings: CriticalWarnings,
-    /// Endurance Group critical warnings. `None` if the controller's NVMe
-    /// version is before 1.4.
-    pub endurance_group_warnings: Option<EnduranceGroupWarnings>,
+    /// Endurance Group critical warnings.
+    pub endurance_group_warnings: VersionGated<EnduranceGroupWarnings, 1, 4>,
     /// Composite temperature. `None` if the controller reports 0 K, which
     /// isn't a valid reading.
     pub temperature: Option<Temperature>,
@@ -175,20 +203,17 @@ pub struct HealthLogPage {
     pub media_errors: u128,
     #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub error_log_entries: u128,
-    /// Minutes above the warning composite temperature threshold. `None` if
-    /// the controller's NVMe version is before 1.2, or it reports no warning
-    /// threshold.
-    pub warning_temperature_minutes: Option<u32>,
-    /// Minutes above the critical composite temperature threshold. `None` if
-    /// the controller's NVMe version is before 1.2, or it reports no critical
-    /// threshold.
-    pub critical_temperature_minutes: Option<u32>,
+    /// Minutes above the warning composite temperature threshold. The value
+    /// is `None` if the controller reports no warning threshold.
+    pub warning_temperature_minutes: VersionGated<Option<u32>, 1, 2>,
+    /// Minutes above the critical composite temperature threshold. The value
+    /// is `None` if the controller reports no critical threshold.
+    pub critical_temperature_minutes: VersionGated<Option<u32>, 1, 2>,
     /// Temperature sensors 1 through 8, in order. A sensor is `None` if it
-    /// isn't implemented, or the controller's NVMe version is before 1.2.
-    pub temperature_sensors: [Option<Temperature>; 8],
-    /// Thermal management statistics. `None` if the controller's NVMe
-    /// version is before 1.3.
-    pub thermal_management: Option<ThermalManagement>,
+    /// isn't implemented.
+    pub temperature_sensors: VersionGated<[Option<Temperature>; 8], 1, 2>,
+    /// Thermal management statistics.
+    pub thermal_management: VersionGated<ThermalManagement, 1, 3>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,9 +234,11 @@ pub struct ThermalManagement {
 #[derive(Debug, Clone, Copy)]
 struct HealthContext {
     version: NvmeVersion,
-    /// Warning Composite Temperature Threshold.
+    /// Warning Composite Temperature Threshold. `None` if the controller
+    /// does not report one.
     wctemp: Option<Temperature>,
-    /// Critical Composite Temperature Threshold.
+    /// Critical Composite Temperature Threshold. `None` if the controller
+    /// does not report one.
     cctemp: Option<Temperature>,
 }
 
@@ -222,10 +249,6 @@ impl HealthContext {
             wctemp: info.warning_composite_temp(),
             cctemp: info.critical_composite_temp(),
         }
-    }
-
-    fn at_least(&self, major: u16, minor: u16) -> bool {
-        self.version >= NvmeVersion { major, minor }
     }
 }
 
@@ -241,7 +264,7 @@ fn data_units_to_bytes(units: nvme_uint128_t) -> u128 {
 impl HealthLogPage {
     fn init(logpage: nvme_health_log_t, ctx: &HealthContext) -> Self {
         let cw = HlCritWarn::from_bits(logpage.hl_crit_warn);
-        let v1_2 = ctx.at_least(1, 2);
+        let eg = HlEcgcws::from_bits(logpage.hl_ecgcws);
         let sensors = [
             logpage.hl_temp_sensor_1,
             logpage.hl_temp_sensor_2,
@@ -259,21 +282,23 @@ impl HealthLogPage {
                 reliability_degraded: cw.cw_reliab() != 0,
                 read_only: cw.cw_readonly() != 0,
                 volatile_memory_backup_failed: cw.cw_volatile() != 0,
-                persistent_memory_region_read_only: ctx
-                    .at_least(1, 4)
-                    .then_some(cw.cw_pmrro() != 0),
-                indeterminate_personality_state: ctx
-                    .at_least(2, 3)
-                    .then_some(cw.cw_ips() != 0),
+                persistent_memory_region_read_only: VersionGated::new(
+                    ctx.version,
+                    cw.cw_pmrro() != 0,
+                ),
+                indeterminate_personality_state: VersionGated::new(
+                    ctx.version,
+                    cw.cw_ips() != 0,
+                ),
             },
-            endurance_group_warnings: ctx.at_least(1, 4).then(|| {
-                let eg = HlEcgcws::from_bits(logpage.hl_ecgcws);
+            endurance_group_warnings: VersionGated::new(
+                ctx.version,
                 EnduranceGroupWarnings {
                     available_spare_low: eg.ecgws_egascbt() != 0,
                     reliability_degraded: eg.ecgws_egdr() != 0,
                     read_only: eg.ecgws_egro() != 0,
-                }
-            }),
+                },
+            ),
             temperature: Temperature::from_kelvin(logpage.hl_temp),
             available_spare_percent: logpage.hl_avail_spare,
             available_spare_threshold_percent: logpage.hl_avail_spare_thr,
@@ -288,16 +313,20 @@ impl HealthLogPage {
             unsafe_shutdowns: u128_from(logpage.hl_unsafe_shutdn),
             media_errors: u128_from(logpage.hl_media_errors),
             error_log_entries: u128_from(logpage.hl_errors_logged),
-            warning_temperature_minutes: (v1_2 && ctx.wctemp.is_some())
-                .then_some(logpage.hl_warn_temp_time),
-            critical_temperature_minutes: (v1_2 && ctx.cctemp.is_some())
-                .then_some(logpage.hl_crit_temp_time),
-            temperature_sensors: if v1_2 {
-                sensors.map(Temperature::from_kelvin)
-            } else {
-                [None; 8]
-            },
-            thermal_management: ctx.at_least(1, 3).then_some(
+            warning_temperature_minutes: VersionGated::new(
+                ctx.version,
+                ctx.wctemp.is_some().then_some(logpage.hl_warn_temp_time),
+            ),
+            critical_temperature_minutes: VersionGated::new(
+                ctx.version,
+                ctx.cctemp.is_some().then_some(logpage.hl_crit_temp_time),
+            ),
+            temperature_sensors: VersionGated::new(
+                ctx.version,
+                sensors.map(Temperature::from_kelvin),
+            ),
+            thermal_management: VersionGated::new(
+                ctx.version,
                 ThermalManagement {
                     temp1_transitions: logpage.hl_tmtemp_1_tc,
                     temp2_transitions: logpage.hl_tmtemp_2_tc,
@@ -354,6 +383,7 @@ impl<'a> Controller<'a> {
 mod tests {
     use super::*;
     use zerocopy::FromZeros;
+    use VersionGated::{Supported, Unsupported};
 
     const fn version(major: u16, minor: u16) -> NvmeVersion {
         NvmeVersion { major, minor }
@@ -396,13 +426,22 @@ mod tests {
         assert_eq!(h.data_read_bytes, 27_300 * 512_000);
         assert_eq!(h.data_written_bytes, 33_600 * 512_000);
         assert_eq!(h.power_on_hours, 234);
-        let sensors = h.temperature_sensors.map(|t| t.map(|t| t.celsius()));
+        let sensor = |celsius: u16| Temperature::from_kelvin(celsius + 273);
         assert_eq!(
-            sensors,
-            [Some(61), Some(53), Some(43), None, None, None, None, None]
+            h.temperature_sensors,
+            Supported([
+                sensor(61),
+                sensor(53),
+                sensor(43),
+                None,
+                None,
+                None,
+                None,
+                None
+            ])
         );
-        assert_eq!(h.warning_temperature_minutes, Some(0));
-        assert!(h.thermal_management.is_some());
+        assert_eq!(h.warning_temperature_minutes, Supported(Some(0)));
+        assert!(matches!(h.thermal_management, Supported(_)));
     }
 
     #[test]
@@ -420,8 +459,8 @@ mod tests {
             reliability_degraded: false,
             read_only: false,
             volatile_memory_backup_failed: false,
-            persistent_memory_region_read_only: Some(false),
-            indeterminate_personality_state: Some(false),
+            persistent_memory_region_read_only: Supported(false),
+            indeterminate_personality_state: Supported(false),
         };
         let cases = [
             (0, NONE),
@@ -439,14 +478,14 @@ mod tests {
             (
                 1 << 5,
                 CriticalWarnings {
-                    persistent_memory_region_read_only: Some(true),
+                    persistent_memory_region_read_only: Supported(true),
                     ..NONE
                 },
             ),
             (
                 1 << 6,
                 CriticalWarnings {
-                    indeterminate_personality_state: Some(true),
+                    indeterminate_personality_state: Supported(true),
                     ..NONE
                 },
             ),
@@ -487,7 +526,7 @@ mod tests {
             let mut log = micron_sample();
             log.hl_ecgcws = bits;
             let eg = HealthLogPage::init(log, &CTX).endurance_group_warnings;
-            assert_eq!(eg, Some(expected), "hl_ecgcws = 0x{bits:02x}");
+            assert_eq!(eg, Supported(expected), "hl_ecgcws = 0x{bits:02x}");
         }
     }
 
@@ -496,27 +535,33 @@ mod tests {
         let h = HealthLogPage::init(micron_sample(), &CTX);
         assert_eq!(
             h.critical_warnings.persistent_memory_region_read_only,
-            Some(false)
+            Supported(false)
         );
-        assert_eq!(h.critical_warnings.indeterminate_personality_state, None);
+        assert_eq!(
+            h.critical_warnings.indeterminate_personality_state,
+            Unsupported
+        );
 
         let ctx = HealthContext { version: version(1, 1), ..CTX };
         let h = HealthLogPage::init(micron_sample(), &ctx);
         assert_eq!(
             h.critical_warnings.persistent_memory_region_read_only,
-            None
+            Unsupported
         );
-        assert_eq!(h.endurance_group_warnings, None);
-        assert_eq!(h.temperature_sensors, [None; 8]);
-        assert_eq!(h.warning_temperature_minutes, None);
-        assert!(h.thermal_management.is_none());
+        assert_eq!(h.endurance_group_warnings, Unsupported);
+        assert_eq!(h.temperature_sensors, Unsupported);
+        assert_eq!(h.warning_temperature_minutes, Unsupported);
+        assert_eq!(h.thermal_management, Unsupported);
 
         let ctx = HealthContext { version: version(1, 2), wctemp: None, ..CTX };
         let h = HealthLogPage::init(micron_sample(), &ctx);
-        assert_eq!(h.temperature_sensors.iter().flatten().count(), 3);
-        assert_eq!(h.warning_temperature_minutes, None);
-        assert_eq!(h.critical_temperature_minutes, Some(0));
-        assert!(h.thermal_management.is_none());
+        assert!(matches!(
+            h.temperature_sensors,
+            Supported(sensors) if sensors.iter().flatten().count() == 3
+        ));
+        assert_eq!(h.warning_temperature_minutes, Supported(None));
+        assert_eq!(h.critical_temperature_minutes, Supported(Some(0)));
+        assert_eq!(h.thermal_management, Unsupported);
     }
 
     #[cfg(feature = "serde")]
