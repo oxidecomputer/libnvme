@@ -83,15 +83,20 @@ fn record<'a>(input: &mut &'a [u8]) -> Result<Record<'a>, &'static str> {
 /// A counted byte string (`wdc_cbs_t`).
 pub(super) struct CountedBytes<'a> {
     pub contents: &'a [u8],
-    /// The bytes that follow the contents.
-    pub padding: &'a [u8],
 }
 
-/// Returns the counted byte string that `data` holds, which is a `u32`
-/// length followed by that many bytes of contents.
-pub(super) fn cbs(mut data: &[u8]) -> Option<CountedBytes<'_>> {
-    let contents: Result<_, ()> = length_take(le_u32).parse_next(&mut data);
-    Some(CountedBytes { contents: contents.ok()?, padding: data })
+impl<'a> CountedBytes<'a> {
+    /// Returns the counted byte string that `data` holds, which is a `u32`
+    /// length followed by that many bytes of contents.
+    ///
+    /// Up to 3 bytes of padding can follow the contents, because entries in
+    /// the log are 4-byte aligned. Returns `None` if more bytes than that
+    /// follow the contents, or if the length runs past the end of `data`.
+    pub(super) fn parse(mut data: &'a [u8]) -> Option<Self> {
+        let contents: Result<_, ()> = length_take(le_u32).parse_next(&mut data);
+        let contents = contents.ok()?;
+        (data.len() < 4).then_some(Self { contents })
+    }
 }
 
 #[cfg(test)]
@@ -152,12 +157,17 @@ mod tests {
     }
 
     #[test]
-    fn splits_a_counted_byte_string() {
-        let CountedBytes { contents, padding } =
-            cbs(b"\x02\0\0\0hi\0\0").unwrap();
+    fn parses_a_counted_byte_string() {
+        let CountedBytes { contents } =
+            CountedBytes::parse(b"\x02\0\0\0hi\0\0").unwrap();
         assert_eq!(contents, b"hi");
-        assert_eq!(padding, b"\0\0");
+        // Three bytes of padding follow the contents.
+        let CountedBytes { contents } =
+            CountedBytes::parse(b"\x01\0\0\0h\0\0\0").unwrap();
+        assert_eq!(contents, b"h");
         // The length runs past the data.
-        assert!(cbs(b"\x09\0\0\0hi\0\0").is_none());
+        assert!(CountedBytes::parse(b"\x09\0\0\0hi\0\0").is_none());
+        // Four bytes follow the contents, which is more than padding.
+        assert!(CountedBytes::parse(b"\x02\0\0\0hi\0\0\0\0").is_none());
     }
 }

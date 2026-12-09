@@ -19,7 +19,7 @@ use crate::{
     controller::{Controller, NvmeControllerError},
     logpage::{LogPageBytesError, LOG_PAGE_MAX_SIZE},
     wdc::{
-        devmgmt::{self, cbs, CountedBytes},
+        devmgmt::{self, CountedBytes},
         sn840::{EolState, Sn840LogPage},
     },
 };
@@ -120,8 +120,7 @@ pub struct DevMgmtLog {
     pub unknown: Vec<UnknownEntry>,
 }
 
-/// The thermal throttling status (`therm_throt_sts`), with values from
-/// nvme-cli's WDC plugin.
+/// The thermal throttling status (`therm_throt_sts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     feature = "serde",
@@ -138,6 +137,8 @@ pub enum ThermalThrottleStatus {
 
 impl From<u32> for ThermalThrottleStatus {
     fn from(value: u32) -> Self {
+        // These values are `WDC_THERMAL_THROTTLING_*` from nvme-cli's
+        // `plugins/wdc/wdc-nvme.c`.
         match value {
             0 => Self::Off,
             1 => Self::On,
@@ -171,27 +172,18 @@ pub enum UnknownValue {
 }
 
 impl UnknownValue {
+    /// Returns `Text` if `data` holds a counted byte string whose contents
+    /// are printable ASCII text, and `Bytes` otherwise.
     fn decode(data: &[u8]) -> Self {
-        match cbs_text(data) {
+        let text = cbs_str(data).filter(|text| {
+            !text.is_empty()
+                && text.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+        });
+        match text {
             Some(text) => Self::Text(text),
             None => Self::Bytes(data.to_vec()),
         }
     }
-}
-
-/// Decode `data` as a WDC counted byte string, strictly: it must hold
-/// printable text and nothing but zero padding to a 4-byte boundary.
-fn cbs_text(data: &[u8]) -> Option<String> {
-    let CountedBytes { contents: text, padding } = cbs(data)?;
-    let text = text.strip_suffix(&[0]).unwrap_or(text);
-    if text.is_empty()
-        || padding.len() > 3
-        || padding.iter().any(|&b| b != 0)
-        || !text.iter().all(|&b| b.is_ascii_graphic() || b == b' ')
-    {
-        return None;
-    }
-    Some(String::from_utf8_lossy(text).into_owned())
 }
 
 #[derive(Debug, Error)]
@@ -220,7 +212,7 @@ fn le_u64_value(data: &[u8]) -> Option<u64> {
 }
 
 fn cbs_str(data: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(cbs(data)?.contents);
+    let text = String::from_utf8_lossy(CountedBytes::parse(data)?.contents);
     Some(text.trim_end_matches('\0').to_string())
 }
 
@@ -255,7 +247,8 @@ impl DevMgmtLog {
             *field = value;
             field.is_some()
         }
-        let bytes = |data| cbs(data).map(|cbs| cbs.contents.to_vec());
+        let bytes =
+            |data| CountedBytes::parse(data).map(|cbs| cbs.contents.to_vec());
         match id {
             0x01 => put(&mut self.id, le_u32_value(data)),
             0x02 => put(&mut self.uefi_ver, cbs_str(data)),
@@ -444,10 +437,15 @@ mod tests {
     #[test]
     fn rejects_mismatched_entries() {
         // Log header and a well-formed assert_dump, then one of:
-        // def_user_cap (a u64) with 4 bytes of data, id (a u32) with 8, and
-        // name (a counted byte string) whose count runs past its data.
-        for bad in [&[12u32, 0x04, 7][..], &[16, 0x01, 1, 2], &[16, 0x07, 9, 0]]
-        {
+        // def_user_cap (a u64) with 4 bytes of data, id (a u32) with 8,
+        // name (a counted byte string) whose count runs past its data, and
+        // name whose count leaves 6 bytes of its data unused.
+        for bad in [
+            &[12u32, 0x04, 7][..],
+            &[16, 0x01, 1, 2],
+            &[16, 0x07, 9, 0],
+            &[20, 0x07, 2, u32::from_le_bytes(*b"hi\0\0"), 0],
+        ] {
             let mut words = vec![0u32, 0, 12, 0x19, 1];
             words.extend_from_slice(bad);
             words[0] = 4 * words.len() as u32;
@@ -475,23 +473,25 @@ mod tests {
             UnknownValue::decode(b"\x02\0\0\0hi\0\0"),
             UnknownValue::Text("hi".into())
         );
-        assert_eq!(
-            UnknownValue::decode(&7u32.to_le_bytes()),
-            UnknownValue::Bytes(7u32.to_le_bytes().to_vec())
-        );
-        assert_eq!(cbs_text(b"\x02\0\0\0hi\0\0").as_deref(), Some("hi"));
-        // A bare u32 value.
-        assert_eq!(cbs_text(&7u32.to_le_bytes()), None);
-        // Zero length.
-        assert_eq!(cbs_text(b"\0\0\0\0\0\0\0\0"), None);
-        // Length past the end.
-        assert_eq!(cbs_text(b"\x09\0\0\0hi\0\0"), None);
-        // Non-zero padding.
-        assert_eq!(cbs_text(b"\x02\0\0\0hi\0x"), None);
-        // Too much padding.
-        assert_eq!(cbs_text(b"\x02\0\0\0hi\0\0\0\0"), None);
-        // Non-printable text.
-        assert_eq!(cbs_text(b"\x02\0\0\0h\x01\0\0"), None);
+        let not_text: [&[u8]; 5] = [
+            // A bare u32 value.
+            &7u32.to_le_bytes(),
+            // Zero length.
+            b"\0\0\0\0",
+            // Length past the end.
+            b"\x09\0\0\0hi\0\0",
+            // Too much padding.
+            b"\x02\0\0\0hi\0\0\0\0",
+            // Non-printable text.
+            b"\x02\0\0\0h\x01\0\0",
+        ];
+        for data in not_text {
+            assert_eq!(
+                UnknownValue::decode(data),
+                UnknownValue::Bytes(data.to_vec()),
+                "{data:?}"
+            );
+        }
     }
 
     #[test]
