@@ -9,6 +9,8 @@
 //! share. Identifiers and their types come from `wdc_sn840_vsd_id_t` in
 //! `sys/nvme/wdc_sn840.h`, whose names the fields below use.
 
+use std::collections::BTreeSet;
+
 use thiserror::Error;
 use winnow::{
     binary::{le_u32, le_u64},
@@ -31,7 +33,7 @@ const UNSET_CUSTOMER_ID: &str = "CUSTOMER_ID_GENERIC";
 
 /// The decoded Device Manageability log page. A field is `None` if the drive
 /// didn't report that entry; if it reported one more than once, the last
-/// value is kept.
+/// value is kept and the identifier is listed in `repeated_identifiers`.
 ///
 /// While the log page is a list of identifier/value entries, in practice
 /// SN840s report exactly one entry for each identifier. The fields are
@@ -39,7 +41,7 @@ const UNSET_CUSTOMER_ID: &str = "CUSTOMER_ID_GENERIC";
 /// Repeated identifiers aren't expected, so keeping the last value is a
 /// simple approach that makes the decoded data easier to use than if every
 /// field were a `Vec`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct DevMgmtLog {
@@ -118,6 +120,8 @@ pub struct DevMgmtLog {
     /// Entries with identifiers not defined by illumos, in log order,
     /// skipping unset customer identifiers.
     pub unknown: Vec<UnknownEntry>,
+    /// Identifiers that the drive reported more than once.
+    pub repeated_identifiers: BTreeSet<u32>,
 }
 
 /// The thermal throttling status (`therm_throt_sts`).
@@ -216,6 +220,16 @@ fn cbs_str(data: &[u8]) -> Option<String> {
     Some(text.trim_end_matches('\0').to_string())
 }
 
+/// What storing an entry's value did.
+enum SetOutcome {
+    Stored,
+    /// The value replaced one from an earlier entry with the same
+    /// identifier.
+    Replaced,
+    /// The entry's data doesn't fit the identifier's type.
+    Mismatched,
+}
+
 impl DevMgmtLog {
     /// Decode a raw Device Manageability log page. It is an error for an
     /// entry's data not to fit its identifier's type.
@@ -226,13 +240,58 @@ impl DevMgmtLog {
 
         let devmgmt::Log { version, entries } =
             devmgmt::parse(buf).map_err(malformed)?;
-        let mut log = DevMgmtLog { version, ..Default::default() };
+        let mut log = DevMgmtLog {
+            version,
+            id: None,
+            uefi_ver: None,
+            sbl_ver: None,
+            def_user_cap: None,
+            max_user_cap: None,
+            min_user_cap: None,
+            name: None,
+            log_sup: None,
+            feat_sup: None,
+            form_factor: None,
+            resize_gran: None,
+            ns_alloc_size: None,
+            ns_reg_avail: None,
+            raw_nvm: None,
+            port_cfg_sts: None,
+            mpn: None,
+            sn: None,
+            def_ns_attrs: None,
+            git_descr: None,
+            smb_bl: None,
+            cust_id: None,
+            prod_desc: None,
+            tmm_ver: None,
+            therm_throt_sts: None,
+            assert_dump: None,
+            cust_eol_sts: None,
+            ifs_eol_sts: None,
+            cust_eol_state: None,
+            ifs_eol_state: None,
+            fcr: None,
+            vca_bpc_rev: None,
+            vca_bpc_min_rev: None,
+            vca_bpc_rst_seq: None,
+            vca_tpc_rst_seq: None,
+            vca_tpc_fss_seq: None,
+            unknown: Vec::new(),
+            repeated_identifiers: BTreeSet::new(),
+        };
         for entry in entries {
-            if !log.set(entry.id, entry.data) {
-                return Err(DevMgmtError::Malformed {
-                    offset: entry.offset,
-                    reason: "entry data doesn't fit its type",
-                });
+            match log.set(entry.id, entry.data) {
+                SetOutcome::Stored => {}
+                SetOutcome::Replaced => {
+                    log.repeated_identifiers.insert(entry.id);
+                }
+                SetOutcome::Mismatched => {
+                    return Err(DevMgmtError::Malformed {
+                        offset: entry.offset,
+                        reason: "entry data doesn't fit its type",
+                    });
+                }
             }
         }
 
@@ -240,12 +299,16 @@ impl DevMgmtLog {
     }
 
     /// Store an entry's value in its field, or in `unknown` if its
-    /// identifier is not defined by illumos. Returns false if the data
-    /// doesn't fit the identifier's type.
-    fn set(&mut self, id: u32, data: &[u8]) -> bool {
-        fn put<T>(field: &mut Option<T>, value: Option<T>) -> bool {
-            *field = value;
-            field.is_some()
+    /// identifier is not defined by illumos.
+    fn set(&mut self, id: u32, data: &[u8]) -> SetOutcome {
+        fn put<T>(field: &mut Option<T>, value: Option<T>) -> SetOutcome {
+            let Some(value) = value else {
+                return SetOutcome::Mismatched;
+            };
+            match field.replace(value) {
+                Some(_) => SetOutcome::Replaced,
+                None => SetOutcome::Stored,
+            }
         }
         let bytes =
             |data| CountedBytes::parse(data).map(|cbs| cbs.contents.to_vec());
@@ -299,7 +362,7 @@ impl DevMgmtLog {
                 {
                     self.unknown.push(UnknownEntry { id, value });
                 }
-                true
+                SetOutcome::Stored
             }
         }
     }
@@ -416,6 +479,7 @@ mod tests {
         // The only unknown entries, 0x24 through 0x27, are unset customer
         // identifiers.
         assert!(log.unknown.is_empty());
+        assert!(log.repeated_identifiers.is_empty());
     }
 
     #[test]
@@ -464,7 +528,9 @@ mod tests {
         for word in [32u32, 0, 12, 0x19, 0, 12, 0x19, 1] {
             buf.extend_from_slice(&word.to_le_bytes());
         }
-        assert_eq!(DevMgmtLog::parse(&buf).unwrap().assert_dump, Some(1));
+        let log = DevMgmtLog::parse(&buf).unwrap();
+        assert_eq!(log.assert_dump, Some(1));
+        assert_eq!(log.repeated_identifiers, BTreeSet::from([0x19]));
     }
 
     #[test]
