@@ -231,8 +231,12 @@ enum SetOutcome {
 }
 
 impl DevMgmtLog {
-    /// Decode a raw Device Manageability log page. It is an error for an
-    /// entry's data not to fit its identifier's type.
+    /// Returns the decoded form of a raw Device Manageability log page.
+    ///
+    /// An entry with a bad length fails the log parsing because the length is
+    /// what locates the next entry. An entry whose data doesn't fit its
+    /// identifier's type fails the log parsing because the other values can't
+    /// be relied on when this decoder's types don't describe the log.
     pub fn parse(buf: &[u8]) -> Result<Self, DevMgmtError> {
         let malformed = |devmgmt::Malformed { offset, reason }| {
             DevMgmtError::Malformed { offset, reason }
