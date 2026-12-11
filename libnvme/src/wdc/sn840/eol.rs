@@ -43,7 +43,8 @@ pub struct EolLog {
     /// The number of NAND block erase operations that have failed
     /// (illumos: `eol_efc`).
     pub erase_fail_count: u32,
-    /// illumos: `eol_vendor`.
+    /// WDC's SN840 documentation describes this field only as "Vendor Use
+    /// Only" (illumos: `eol_vendor`).
     pub vendor_data: u32,
     /// Percentage of rated endurance used by the customer area, which is
     /// the flash that holds host data (illumos: `eol_cust_sts`).

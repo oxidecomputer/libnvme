@@ -167,6 +167,7 @@ pub struct nvme_fwslot_log_t {
     pub fw_rsvd4: [u8; 512 - 64],
 }
 
+// `nvme_ctrl_info_version` returns a pointer to this struct.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct nvme_version_t {

@@ -47,75 +47,76 @@ const UNSET_CUSTOMER_ID: &str = "CUSTOMER_ID_GENERIC";
 pub struct DevMgmtLog {
     /// Log version (the identifier of the log header).
     pub version: u32,
-    /// 0x01
+    /// illumos: `WDC_SN840_VSD_ID` (0x01).
     pub id: Option<u32>,
-    /// 0x02
+    /// illumos: `WDC_SN840_VSD_UEFI_VER` (0x02).
     pub uefi_ver: Option<String>,
-    /// 0x03
+    /// illumos: `WDC_SN840_VSD_SBL_VER` (0x03).
     pub sbl_ver: Option<String>,
-    /// 0x04
+    /// illumos: `WDC_SN840_VSD_DEF_USER_CAP` (0x04).
     pub def_user_cap: Option<u64>,
-    /// 0x05
+    /// illumos: `WDC_SN840_VSD_MAX_USER_CAP` (0x05).
     pub max_user_cap: Option<u64>,
-    /// 0x06
+    /// illumos: `WDC_SN840_VSD_MIN_USER_CAP` (0x06).
     pub min_user_cap: Option<u64>,
-    /// 0x07
+    /// illumos: `WDC_SN840_VSD_NAME` (0x07).
     pub name: Option<String>,
-    /// 0x08: supported log page identifiers.
+    /// Supported log page identifiers (illumos: `WDC_SN840_VSD_LOG_SUP`, 0x08).
     pub log_sup: Option<Vec<u8>>,
-    /// 0x09: supported feature identifiers.
+    /// Supported feature identifiers (illumos: `WDC_SN840_VSD_FEAT_SUP`, 0x09).
     pub feat_sup: Option<Vec<u8>>,
-    /// 0x0a
+    /// illumos: `WDC_SN840_VSD_FORM_FACTOR` (0x0a).
     pub form_factor: Option<u32>,
-    /// 0x0b
+    /// illumos: `WDC_SN840_VSD_RESIZE_GRAN` (0x0b).
     pub resize_gran: Option<u64>,
-    /// 0x0c
+    /// illumos: `WDC_SN840_VSD_NS_ALLOC_SIZE` (0x0c).
     pub ns_alloc_size: Option<u64>,
-    /// 0x0d
+    /// illumos: `WDC_SN840_VSD_NS_REG_AVAIL` (0x0d).
     pub ns_reg_avail: Option<u64>,
-    /// 0x0e
+    /// illumos: `WDC_SN840_VSD_RAW_NVM` (0x0e).
     pub raw_nvm: Option<u64>,
-    /// 0x0f
+    /// illumos: `WDC_SN840_VSD_PORT_CFG_STS` (0x0f).
     pub port_cfg_sts: Option<u32>,
-    /// 0x10
+    /// illumos: `WDC_SN840_VSD_MPN` (0x10).
     pub mpn: Option<String>,
-    /// 0x11
+    /// illumos: `WDC_SN840_VSD_SN` (0x11).
     pub sn: Option<String>,
-    /// 0x12
+    /// illumos: `WDC_SN840_VSD_DEF_NS_ATTRS` (0x12).
     pub def_ns_attrs: Option<u32>,
-    /// 0x13
+    /// illumos: `WDC_SN840_VSD_GIT_DESCR` (0x13).
     pub git_descr: Option<String>,
-    /// 0x14
+    /// illumos: `WDC_SN840_VSD_SMB_BL` (0x14).
     pub smb_bl: Option<String>,
-    /// 0x15
+    /// illumos: `WDC_SN840_VSD_CUST_ID` (0x15).
     pub cust_id: Option<u32>,
-    /// 0x16
+    /// illumos: `WDC_SN840_VSD_PROD_DESC` (0x16).
     pub prod_desc: Option<String>,
-    /// 0x17
+    /// illumos: `WDC_SN840_VSD_TMM_VER` (0x17).
     pub tmm_ver: Option<String>,
-    /// 0x18
+    /// illumos: `WDC_SN840_VSD_THERM_THROT_STS` (0x18).
     pub therm_throt_sts: Option<ThermalThrottleStatus>,
-    /// 0x19: non-zero if the drive has recorded an internal firmware assert.
+    /// Non-zero if the drive has recorded an internal firmware assert (illumos:
+    /// `WDC_SN840_VSD_ASSERT_DUMP`, 0x19).
     pub assert_dump: Option<u32>,
-    /// 0x1a
+    /// illumos: `WDC_SN840_VSD_CUST_EOL_STS` (0x1a).
     pub cust_eol_sts: Option<u32>,
-    /// 0x1b
+    /// illumos: `WDC_SN840_VSD_IFS_EOL_STS` (0x1b).
     pub ifs_eol_sts: Option<u32>,
-    /// 0x1c
+    /// illumos: `WDC_SN840_VSD_CUST_EOL_STATE` (0x1c).
     pub cust_eol_state: Option<EolState>,
-    /// 0x1d
+    /// illumos: `WDC_SN840_VSD_IFS_EOL_STATE` (0x1d).
     pub ifs_eol_state: Option<EolState>,
-    /// 0x1e
+    /// illumos: `WDC_SN840_VSD_FCR` (0x1e).
     pub fcr: Option<u32>,
-    /// 0x1f
+    /// illumos: `WDC_SN840_VSD_VCA_BPC_REV` (0x1f).
     pub vca_bpc_rev: Option<u32>,
-    /// 0x20
+    /// illumos: `WDC_SN840_VSD_VCA_BPC_MIN_REV` (0x20).
     pub vca_bpc_min_rev: Option<u32>,
-    /// 0x21
+    /// illumos: `WDC_SN840_VSD_VCA_BPC_RST_SEQ` (0x21).
     pub vca_bpc_rst_seq: Option<u32>,
-    /// 0x22
+    /// illumos: `WDC_SN840_VSD_VCA_TPC_RST_SEQ` (0x22).
     pub vca_tpc_rst_seq: Option<u32>,
-    /// 0x23
+    /// illumos: `WDC_SN840_VSD_VCA_TPC_FSS_SEQ` (0x23).
     pub vca_tpc_fss_seq: Option<u32>,
     /// Entries with identifiers not defined by illumos, in log order,
     /// skipping unset customer identifiers.
@@ -205,12 +206,14 @@ pub enum DevMgmtError {
     TooLarge { size: usize },
 }
 
-/// The value of a `uint32_t` entry, whose data must be exactly that.
+/// Returns the value of a `uint32_t` entry, or `None` if the entry's data is
+/// not exactly four bytes.
 fn le_u32_value(data: &[u8]) -> Option<u32> {
     le_u32::<_, ()>.parse(data).ok()
 }
 
-/// The value of a `uint64_t` entry, whose data must be exactly that.
+/// Returns the value of a `uint64_t` entry, or `None` if the entry's data is
+/// not exactly eight bytes.
 fn le_u64_value(data: &[u8]) -> Option<u64> {
     le_u64::<_, ()>.parse(data).ok()
 }

@@ -18,7 +18,8 @@ pub struct Temperature {
 }
 
 impl Temperature {
-    /// `None` for 0 K.
+    /// Returns `None` for 0 K, which NVMe uses to mean that a temperature
+    /// isn't reported.
     pub const fn from_kelvin(kelvin: u16) -> Option<Self> {
         match NonZeroU16::new(kelvin) {
             Some(kelvin) => Some(Self { kelvin }),
