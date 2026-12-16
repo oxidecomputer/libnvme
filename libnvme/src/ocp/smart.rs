@@ -37,17 +37,9 @@ const SMART_LOG_LEN: usize = mem::size_of::<ocp_vul_smart_t>();
 /// field: "Shall be set to AFD514C97C6F4F9CA4F2BFEA2810AFC5h."
 const SMART_LOG_GUID: u128 = 0xAFD514C9_7C6F4F9C_A4F2BFEA_2810AFC5;
 
-// TODO(human): rewrite by hand.
-/// The decoded SMART / Health Information Extended log page. It holds the
-/// fields that `ocp_vul_smart_t` in illumos `sys/nvme/ocp.h` defines. That
-/// struct does not define Proactive Bad Die Retirement (SMART-30) or PCIe
-/// Uncorrectable Error Count (SMART-53), so they are not decoded.
+/// The SMART / Health Information Extended log page.
 ///
-/// A field added by a version of the specification later than the one whose
-/// layout the log uses is [`VersionGated::Unsupported`].
-///
-/// With the `serde` feature, the `u128` counters serialize as decimal
-/// strings.
+/// This corresponds with illumos: `ocp_vul_smart_t` in `sys/nvme/ocp.h`
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
