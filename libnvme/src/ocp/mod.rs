@@ -2,13 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// TODO(human): rewrite by hand.
 //! Log pages defined by the Open Compute Project (OCP) Datacenter NVMe SSD
-//! Specification, which devices from several vendors implement.
-//!
-//! Section numbers, requirement identifiers such as SMART-27, and field
-//! descriptions in this module are those of version 2.8 of that
-//! specification.
+//! Specification.
 
 mod smart;
 
