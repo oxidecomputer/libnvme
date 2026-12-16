@@ -4,6 +4,10 @@
 
 //! The OCP SMART / Health Information Extended log page (`ocp/smart`, log
 //! identifier C0h).
+//!
+//! This module references the OCP specification, which itself uses requirements
+//! of the form "SMART-XXX". These requirements are referenced instead of
+//! section numbers because they are stable across OCP versions.
 
 use std::mem;
 
@@ -26,14 +30,11 @@ use crate::{
 
 const SMART_LOG_LEN: usize = mem::size_of::<ocp_vul_smart_t>();
 
-// TODO(human): rewrite by hand.
-/// The Log Page GUID of this log page, written as the specification writes
-/// it. A device reports it in little-endian byte order.
+/// The Log Page GUID.
+/// A device reports it in little-endian byte order.
 ///
-/// Section 4.8.6 of the specification, "SMART / Health Information Extended
-/// Log Page (Log Identifier C0h) Requirements", defines it in SMART-28. That
-/// requirement says of the Log Page GUID field: "Shall be set to
-/// AFD514C97C6F4F9CA4F2BFEA2810AFC5h."
+/// SMART-28 defines this field. That requirement says of the Log Page GUID
+/// field: "Shall be set to AFD514C97C6F4F9CA4F2BFEA2810AFC5h."
 const SMART_LOG_GUID: u128 = 0xAFD514C9_7C6F4F9C_A4F2BFEA_2810AFC5;
 
 // TODO(human): rewrite by hand.
