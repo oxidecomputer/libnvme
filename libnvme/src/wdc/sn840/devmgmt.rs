@@ -122,6 +122,11 @@ pub struct DevMgmtLog {
     /// skipping unset customer identifiers.
     pub unknown: Vec<UnknownEntry>,
     /// Identifiers that the drive reported more than once.
+    ///
+    /// The SN840 docs do not say that drives can repeat identifiers, and we
+    /// have never observed a drive that has done so. If this set is not empty,
+    /// either the drive or this parser is misbehaving, and the log should be
+    /// inspected carefully before trusting the log's values.
     pub repeated_identifiers: BTreeSet<u32>,
 }
 
