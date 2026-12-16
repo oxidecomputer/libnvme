@@ -9,6 +9,7 @@
 pub mod devinfo;
 pub mod identify;
 pub mod nvme;
+pub mod ocp;
 
 /// Generate an opaque type for C FFI.
 /// These cannot be constructed manually due to the marker and can only be

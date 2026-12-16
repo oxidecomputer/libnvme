@@ -19,6 +19,7 @@ mod lba;
 pub mod log_discovery;
 mod logpage;
 pub mod namespace;
+pub mod ocp;
 pub mod temperature;
 mod util;
 pub mod wdc;

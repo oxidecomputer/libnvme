@@ -74,6 +74,15 @@ const ID_STRUCTS: &[&str] = &[
 /// Fields of `nvme_health_log_t` that are a struct in C but an integer here.
 const HEALTH_STRUCTS: &[&str] = &["hl_crit_warn", "hl_ecgcws", "hl_ipm"];
 
+// TODO(human): rewrite by hand.
+/// Members of `ocp_vul_smart_t` that are anonymous structs in C. Here the
+/// field `osh_<member>` has the type `ocp_vul_smart_<member>`, which has no
+/// name in C, so only the offset and size of the field can be compared.
+const OCP_SMART_ANON_STRUCTS: &[&str] = &[
+    "bunb", "bsnb", "e2e", "udec", "therm", "dssd", "sapfc", "saurc", "saefc",
+    "diubnb",
+];
+
 /// Fields of `nvme_idctl_psd_t` that are one or more bitfields in C.
 const PSD_BITFIELDS: &[&str] = &[
     "psd_mps_nops_bits",
@@ -141,9 +150,16 @@ fn main() {
 
     cfg.header("libnvme.h");
     cfg.header("sys/nvme/wdc_sn840.h");
+    cfg.header("sys/nvme/ocp.h");
 
     cfg.skip_private(true);
-    cfg.skip_struct(|s| OPAQUE.contains(&s.ident()));
+    cfg.skip_struct(|s| {
+        let is_ocp_smart_anon_struct = s
+            .ident()
+            .strip_prefix("ocp_vul_smart_")
+            .is_some_and(|name| OCP_SMART_ANON_STRUCTS.contains(&name));
+        OPAQUE.contains(&s.ident()) || is_ocp_smart_anon_struct
+    });
     cfg.skip_alias(|t| {
         t.ident().strip_suffix("_t").is_some_and(|name| OPAQUE.contains(&name))
     });
@@ -166,6 +182,10 @@ fn main() {
     cfg.skip_struct_field_type(|s, f| match s.ident() {
         "nvme_identify_ctrl" => ID_STRUCTS.contains(&f.ident()),
         "nvme_health_log_t" => HEALTH_STRUCTS.contains(&f.ident()),
+        "ocp_vul_smart_t" => f
+            .ident()
+            .strip_prefix("osh_")
+            .is_some_and(|member| OCP_SMART_ANON_STRUCTS.contains(&member)),
         _ => false,
     });
 

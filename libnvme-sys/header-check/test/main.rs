@@ -6,5 +6,6 @@ extern crate libnvme_sys;
 
 use libnvme_sys::identify::*;
 use libnvme_sys::nvme::*;
+use libnvme_sys::ocp::*;
 
 include!(concat!(env!("OUT_DIR"), "/main.rs"));

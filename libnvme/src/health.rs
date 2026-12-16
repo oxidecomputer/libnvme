@@ -9,6 +9,8 @@ use libnvme_sys::{identify::nvme_uint128_t, nvme::*};
 use thiserror::Error;
 use zerocopy::{FromBytes, SizeError};
 
+#[cfg(feature = "serde")]
+use crate::util::u128_string;
 use crate::{
     controller::{Controller, NvmeControllerError},
     controller_info::{ControllerInfo, NvmeVersion},
@@ -131,27 +133,6 @@ struct HlEcgcws {
     ecgws_egro: u8,
     #[bits(4)]
     _ecgws_rsvd: u8,
-}
-
-/// Serializes a `u128` as a decimal string. serde can't carry a `u128`
-/// through `serde_json::Value` or a flattened or tagged container, and many
-/// JSON readers aren't exact above 2^53.
-#[cfg(feature = "serde")]
-mod u128_string {
-    use serde::{de::Error, Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(
-        value: &u128,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(value)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<u128, D::Error> {
-        String::deserialize(deserializer)?.parse().map_err(D::Error::custom)
-    }
 }
 
 /// The SMART / Health log page for an NVMe controller.

@@ -9,6 +9,7 @@ use libnvme_sys::nvme::*;
 use crate::{
     controller::{Controller, NvmeControllerError},
     error::LibraryError,
+    ocp::OcpLogPage,
     wdc::{sn840::Sn840LogPage, WdcLogPage},
 };
 
@@ -66,6 +67,7 @@ pub(crate) struct LogPageInfo<'a> {
 pub(crate) enum LogPageName {
     Firmware,
     Health,
+    Ocp(OcpLogPage),
     Wdc(WdcLogPage),
 }
 
@@ -74,6 +76,7 @@ impl LogPageName {
         match self {
             LogPageName::Firmware => c"firmware",
             LogPageName::Health => c"health",
+            LogPageName::Ocp(OcpLogPage::Smart) => c"ocp/smart",
             LogPageName::Wdc(WdcLogPage::Sn840(page)) => match page {
                 Sn840LogPage::DevMgmt => c"wdc/devmgmt",
                 Sn840LogPage::Eol => c"wdc/eol",
