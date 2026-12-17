@@ -202,13 +202,17 @@ pub struct SmartLog {
     pub dies_in_use_bad_nand_blocks: VersionGated<NormalizedCount, 2, 7>,
 }
 
-// TODO(human): rewrite by hand.
 /// A count that the log reports as both a raw count and a normalized
 /// value.
 ///
-/// A normalized value is a percentage. 100 is its value when the device
-/// leaves the factory, 1 is the minimum for the device to be reliable, and
-/// at 0 the device is no longer considered reliable (SLOG-4).
+/// A normalized value is a percentage. 100 is the intended value when the
+/// device leaves the factory, 1 is the minimum for the device to be reliable,
+/// and at 0 the device is no longer considered reliable.
+///
+/// The actual units of these values (e.g., what does 'raw' mean? 'normalized'
+/// is relative to 100% of what?) are defined at the usage site of this struct.
+///
+/// This is defined by requirement SLOG-4 of the OCP specification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
