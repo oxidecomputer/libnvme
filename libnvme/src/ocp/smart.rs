@@ -922,90 +922,175 @@ mod tests {
         }
     }
 
-    // TODO(human): rewrite by hand.
-    /// Checks the fields that hold more than one value against the byte
-    /// addresses in the specification. `fake_log` can't check them, because
-    /// it writes each value through the struct that `parse` reads it from.
-    #[test]
-    fn decodes_values_at_their_byte_addresses() {
+    // `ocp_vul_smart_t` in libnvme-sys a hand-written copy of a C struct,
+    // which itself is defined against an OCP specification.
+    //
+    // These tests write in a byte buffer, referencing the OCP specification,
+    // and validate that parsing still works end-to-end.
+
+    /// Returns an OCP 2.7 log, as raw bytes, in which every field is zero.
+    fn empty_log_bytes() -> [u8; SMART_LOG_LEN] {
         let mut bytes = [0; SMART_LOG_LEN];
-        // SMART-3: Bad User NAND Blocks.
-        bytes[32..38].copy_from_slice(&[1, 0, 0, 0, 0, 0]);
-        bytes[38..40].copy_from_slice(&2u16.to_le_bytes());
-        // SMART-4: Bad System NAND Blocks.
-        bytes[40..46].copy_from_slice(&[3, 0, 0, 0, 0, 0]);
-        bytes[46..48].copy_from_slice(&4u16.to_le_bytes());
-        // SMART-8: End to End Correction Counts.
-        bytes[72..76].copy_from_slice(&5u32.to_le_bytes());
-        bytes[76..80].copy_from_slice(&6u32.to_le_bytes());
-        // SMART-11: User Data Erase Counts.
-        bytes[88..92].copy_from_slice(&7u32.to_le_bytes());
-        bytes[92..96].copy_from_slice(&8u32.to_le_bytes());
-        // SMART-12: Thermal Throttling Status and Count.
-        bytes[96] = 9;
-        bytes[97] = 2;
-        // SMART-13: DSSD Specification Version.
-        bytes[98] = 10;
-        bytes[99..101].copy_from_slice(&11u16.to_le_bytes());
-        bytes[101..103].copy_from_slice(&12u16.to_le_bytes());
-        bytes[103] = 13;
-        // SMART-43: System Area Program Fail Count.
-        bytes[236..240].copy_from_slice(&14u32.to_le_bytes());
-        bytes[240] = 15;
-        // SMART-44: System Area Uncorrectable Read Count.
-        bytes[244..248].copy_from_slice(&16u32.to_le_bytes());
-        bytes[248] = 17;
-        // SMART-45: System Area Erase Fail Count.
-        bytes[252..256].copy_from_slice(&18u32.to_le_bytes());
-        bytes[256] = 19;
-        // SMART-52: Dies In Use Bad NAND Blocks.
-        bytes[358..364].copy_from_slice(&[20, 0, 0, 0, 0, 0]);
-        bytes[364..366].copy_from_slice(&21u16.to_le_bytes());
-        // SMART-27 and SMART-28: Log Page Version and Log Page GUID.
-        bytes[494..496].copy_from_slice(&6u16.to_le_bytes());
+        // SMART-27: bytes 495:494 are the Log Page Version.
+        bytes[494..496].copy_from_slice(&[0x06, 0x00]);
+        // SMART-28: bytes 511:496 are the Log Page GUID.
         bytes[496..512].copy_from_slice(&SMART_LOG_GUID.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn bad_nand_blocks_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-3: bytes 37:32 are the raw count and 39:38 the normalized
+        // value of Bad User NAND Blocks.
+        bytes[32..38].copy_from_slice(&[0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+        bytes[38..40].copy_from_slice(&[0x08, 0x07]);
+        // SMART-4: bytes 45:40 are the raw count and 47:46 the normalized
+        // value of Bad System NAND Blocks.
+        bytes[40..46].copy_from_slice(&[0x16, 0x15, 0x14, 0x13, 0x12, 0x11]);
+        bytes[46..48].copy_from_slice(&[0x18, 0x17]);
 
         let log = SmartLog::parse(&bytes).unwrap();
         assert_eq!(
             log.bad_nand_blocks,
             BadNandBlocks::Separate {
-                user: NormalizedCount { raw: 1, normalized: 2 },
-                system: NormalizedCount { raw: 3, normalized: 4 },
+                user: NormalizedCount {
+                    raw: 0x0102_0304_0506,
+                    normalized: 0x0708
+                },
+                system: NormalizedCount {
+                    raw: 0x1112_1314_1516,
+                    normalized: 0x1718
+                },
             }
         );
-        assert_eq!(log.end_to_end_detected_errors, 5);
-        assert_eq!(log.end_to_end_corrected_errors, 6);
-        assert_eq!(log.max_user_data_erase_count, 7);
-        assert_eq!(log.min_user_data_erase_count, 8);
-        assert_eq!(log.thermal_throttling_events, 9);
+    }
+
+    #[test]
+    fn end_to_end_correction_counts_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-8: bytes 75:72 are Detected Errors and 79:76 are Corrected
+        // Errors.
+        bytes[72..76].copy_from_slice(&[0x04, 0x03, 0x02, 0x01]);
+        bytes[76..80].copy_from_slice(&[0x08, 0x07, 0x06, 0x05]);
+
+        let log = SmartLog::parse(&bytes).unwrap();
+        assert_eq!(log.end_to_end_detected_errors, 0x0102_0304);
+        assert_eq!(log.end_to_end_corrected_errors, 0x0506_0708);
+    }
+
+    #[test]
+    fn user_data_erase_counts_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-11: bytes 91:88 are the maximum and 95:92 the minimum User
+        // Data Erase Count.
+        bytes[88..92].copy_from_slice(&[0x04, 0x03, 0x02, 0x01]);
+        bytes[92..96].copy_from_slice(&[0x08, 0x07, 0x06, 0x05]);
+
+        let log = SmartLog::parse(&bytes).unwrap();
+        assert_eq!(log.max_user_data_erase_count, 0x0102_0304);
+        assert_eq!(log.min_user_data_erase_count, 0x0506_0708);
+    }
+
+    #[test]
+    fn thermal_throttling_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-12: byte 96 is the event count and byte 97 is the status,
+        // where 02h is second level throttle.
+        bytes[96] = 0x11;
+        bytes[97] = 0x02;
+
+        let log = SmartLog::parse(&bytes).unwrap();
+        assert_eq!(log.thermal_throttling_events, 0x11);
         assert_eq!(
             log.thermal_throttling_status,
             ThermalThrottlingStatus::SecondLevel
         );
+    }
+
+    #[test]
+    fn dssd_version_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-13: byte 98 is the errata version, bytes 100:99 the point
+        // version, bytes 102:101 the minor version and byte 103 the major
+        // version.
+        bytes[98] = 0x01;
+        bytes[99..101].copy_from_slice(&[0x03, 0x02]);
+        bytes[101..103].copy_from_slice(&[0x05, 0x04]);
+        bytes[103] = 0x06;
+
+        let log = SmartLog::parse(&bytes).unwrap();
         assert_eq!(
             log.dssd_version,
             Supported(DssdVersion {
-                major: 13,
-                minor: 12,
-                point: 11,
-                errata: 10
+                major: 0x06,
+                minor: 0x0405,
+                point: 0x0203,
+                errata: 0x01
             })
         );
+    }
+
+    #[test]
+    fn system_area_program_fail_count_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-43: bytes 239:236 are the raw count and byte 240 is the
+        // normalized value.
+        bytes[236..240].copy_from_slice(&[0x04, 0x03, 0x02, 0x01]);
+        bytes[240] = 0x05;
+
+        let log = SmartLog::parse(&bytes).unwrap();
         assert_eq!(
             log.system_area_program_fail_count,
-            Supported(NormalizedCount { raw: 14, normalized: 15 })
+            Supported(NormalizedCount { raw: 0x0102_0304, normalized: 0x05 })
         );
+    }
+
+    #[test]
+    fn system_area_uncorrectable_read_count_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-44: bytes 247:244 are the raw count and byte 248 is the
+        // normalized value.
+        bytes[244..248].copy_from_slice(&[0x04, 0x03, 0x02, 0x01]);
+        bytes[248] = 0x05;
+
+        let log = SmartLog::parse(&bytes).unwrap();
         assert_eq!(
             log.system_area_uncorrectable_read_count,
-            Supported(NormalizedCount { raw: 16, normalized: 17 })
+            Supported(NormalizedCount { raw: 0x0102_0304, normalized: 0x05 })
         );
+    }
+
+    #[test]
+    fn system_area_erase_fail_count_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-45: bytes 255:252 are the raw count and byte 256 is the
+        // normalized value.
+        bytes[252..256].copy_from_slice(&[0x04, 0x03, 0x02, 0x01]);
+        bytes[256] = 0x05;
+
+        let log = SmartLog::parse(&bytes).unwrap();
         assert_eq!(
             log.system_area_erase_fail_count,
-            Supported(NormalizedCount { raw: 18, normalized: 19 })
+            Supported(NormalizedCount { raw: 0x0102_0304, normalized: 0x05 })
         );
+    }
+
+    #[test]
+    fn dies_in_use_bad_nand_blocks_byte_addresses() {
+        let mut bytes = empty_log_bytes();
+        // SMART-52: bytes 363:358 are the raw count and 365:364 the
+        // normalized value.
+        bytes[358..364].copy_from_slice(&[0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+        bytes[364..366].copy_from_slice(&[0x08, 0x07]);
+
+        let log = SmartLog::parse(&bytes).unwrap();
         assert_eq!(
             log.dies_in_use_bad_nand_blocks,
-            Supported(NormalizedCount { raw: 20, normalized: 21 })
+            Supported(NormalizedCount {
+                raw: 0x0102_0304_0506,
+                normalized: 0x0708
+            })
         );
     }
 
