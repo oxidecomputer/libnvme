@@ -308,24 +308,22 @@ pub enum SmartLogError {
     UnsupportedVersion { version: u16 },
 }
 
-// TODO(human): rewrite by hand.
 /// Returns the version of the specification that defines the layout of a
-/// log with this Log Page Version (SMART-27), or `None` if no version of
-/// the specification assigns it.
-///
-/// Each version of the specification through 2.8 has only added fields to
-/// the log, in bytes that earlier versions reserve. A later Log Page
-/// Version than 2.8's is assumed to do the same, so such a log is decoded
-/// as a 2.8 log is.
+/// log with this Log Page Version (SMART-27), or `None` if there is no
+/// corresponding OCP version.
 fn spec_version(log_page_version: u16) -> Option<OcpVersion> {
     match log_page_version {
+        // No published version of the specification uses these.
         0 | 1 => None,
         2 => Some(OcpVersion { major: 1, minor: 0 }),
         3 => Some(OcpVersion { major: 2, minor: 0 }),
         4 => Some(OcpVersion { major: 2, minor: 5 }),
         5 => Some(OcpVersion { major: 2, minor: 6 }),
         6 => Some(OcpVersion { major: 2, minor: 7 }),
-        7.. => Some(OcpVersion { major: 2, minor: 8 }),
+        7 => Some(OcpVersion { major: 2, minor: 8 }),
+        // The specification does not promise that a later layout keeps the
+        // existing fields in place.
+        8.. => None,
     }
 }
 
@@ -368,7 +366,7 @@ impl SmartLog {
     ///
     /// Returns an error if `buf` is not the size of the log page, if its
     /// Log Page GUID is not this log page's, or if its Log Page Version is
-    /// one that no version of the specification assigns.
+    /// not one that versions 1.0 through 2.8 of the specification use.
     pub fn parse(buf: &[u8]) -> Result<Self, SmartLogError> {
         let log = ocp_vul_smart_t::read_from_bytes(buf).map_err(
             |_: SizeError<_, _>| SmartLogError::UnexpectedSize {
@@ -1062,9 +1060,11 @@ mod tests {
     }
 
     #[test]
-    fn decodes_log_page_version_after_v2_8() {
-        let log = SmartLog::parse(fake_log(8).as_bytes()).unwrap();
-        assert_eq!(log, SmartLog { log_page_version: 8, ..fake_v2_7() });
+    fn rejects_log_page_version_after_v2_8() {
+        assert!(matches!(
+            SmartLog::parse(fake_log(8).as_bytes()),
+            Err(SmartLogError::UnsupportedVersion { version: 8 })
+        ));
     }
 
     #[test]
