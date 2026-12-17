@@ -536,7 +536,7 @@ impl SmartLog {
             // the bytes of a Firmware Revision string.
             lowest_permitted_firmware_revision: VersionGated::new(
                 version,
-                ascii_unless_zero(&osh_min_fwrev.to_le_bytes()),
+                ascii_unless_zero(&osh_min_fwrev.to_ne_bytes()),
             ),
             total_media_dies: VersionGated::new(version, osh_tmd),
             media_die_failure_tolerance: VersionGated::new(version, osh_mdft),
@@ -758,7 +758,7 @@ mod tests {
         log.osh_endurance = 30u128.to_le_bytes();
         log.osh_pcie_retrain = 31;
         log.osh_ps_change = 32;
-        log.osh_min_fwrev = u64::from_le_bytes(*b"FAKEMIN ");
+        log.osh_min_fwrev = u64::from_ne_bytes(*b"FAKEMIN ");
         log.osh_tmd = 33;
         log.osh_mdft = 34;
         log.osh_mdo = 35;
@@ -928,7 +928,8 @@ mod tests {
     // These tests write in a byte buffer, referencing the OCP specification,
     // and validate that parsing still works end-to-end.
 
-    /// Returns an OCP 2.7 log, as raw bytes, in which every field is zero.
+    /// Returns an OCP 2.7 log, as raw bytes, in which every field but the
+    /// Log Page Version and the Log Page GUID is zero.
     fn empty_log_bytes() -> [u8; SMART_LOG_LEN] {
         let mut bytes = [0; SMART_LOG_LEN];
         // SMART-27: bytes 495:494 are the Log Page Version.
@@ -1197,6 +1198,23 @@ mod tests {
         assert_eq!(
             log.bad_nand_blocks,
             BadNandBlocks::Combined(NormalizedCount { raw: 3, normalized: 4 })
+        );
+    }
+
+    #[test]
+    fn all_ones_raw_bad_system_nand_block_count_alone_is_separate() {
+        let mut log = fake_log(6);
+        log.osh_bsnb.bsnb_raw = [0xff; 6];
+        let log = SmartLog::parse(log.as_bytes()).unwrap();
+        assert_eq!(
+            log.bad_nand_blocks,
+            BadNandBlocks::Separate {
+                user: NormalizedCount { raw: 3, normalized: 4 },
+                system: NormalizedCount {
+                    raw: 0xffff_ffff_ffff,
+                    normalized: 6
+                },
+            }
         );
     }
 
