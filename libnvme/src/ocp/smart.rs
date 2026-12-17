@@ -94,10 +94,14 @@ pub struct SmartLog {
     /// Percentage of the NAND blocks in the spare area that are erased and
     /// ready to be written (SMART-17).
     pub free_blocks_percent: u8,
-    // TODO(human): rewrite by hand.
-    /// Capacitor holdup energy margin, as a percentage of the passing
-    /// threshold when the device left manufacturing (SMART-19). It can
-    /// exceed 100.
+    /// A percentage indicator of capacitor health, used for power loss
+    /// prevention (SMART-19).
+    ///
+    /// According to the spec, 1% is the "Minimum hold up energy needed to
+    /// shutdown reliably". Okay, great, so what do other values mean? Good
+    /// question! Allegedly devices ship with a percentage "greater than 100%"
+    /// (weird??? but okay) and will still shutdown properly if the value
+    /// decreases. As long as it's at least 1%.
     ///
     /// `None` if the device reports that it has no power loss protection.
     pub capacitor_health_percent: Option<u16>,
