@@ -77,6 +77,7 @@ impl LogPageName {
             LogPageName::Firmware => c"firmware",
             LogPageName::Health => c"health",
             LogPageName::Ocp(OcpLogPage::Smart) => c"ocp/smart",
+            LogPageName::Ocp(OcpLogPage::ErrorRecovery) => c"ocp/errrec",
             LogPageName::Wdc(WdcLogPage::Sn840(page)) => match page {
                 Sn840LogPage::DevMgmt => c"wdc/devmgmt",
                 Sn840LogPage::Eol => c"wdc/eol",
