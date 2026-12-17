@@ -360,13 +360,12 @@ fn ascii_unless_zero(field: &[u8]) -> Option<String> {
 }
 
 impl SmartLog {
-    // TODO(human): rewrite by hand.
     /// Returns the decoded form of a raw SMART / Health Information
     /// Extended log page.
     ///
     /// Returns an error if `buf` is not the size of the log page, if its
-    /// Log Page GUID is not this log page's, or if its Log Page Version is
-    /// not one that versions 1.0 through 2.8 of the specification use.
+    /// Log Page GUID does not match the hard-coded expected value, or if its
+    /// Log Page Version is not one that known specifications use.
     pub fn parse(buf: &[u8]) -> Result<Self, SmartLogError> {
         let log = ocp_vul_smart_t::read_from_bytes(buf).map_err(
             |_: SizeError<_, _>| SmartLogError::UnexpectedSize {
@@ -437,12 +436,12 @@ impl SmartLog {
             osh_guid,
         } = log;
 
-        // TODO(human): rewrite by hand.
         // The specification does not ask a host to check the Log Page
         // GUID. We check it because log identifier C0h is vendor specific,
         // and a device that does not implement this specification can
         // return a different log page for it, as the SN840 does with its
-        // EOL log page. The GUID is the only field of the log that
+        // EOL log page (which, to be clear, uses the same log page identifier
+        // as this OCP log page). The GUID is the only field of the log that
         // identifies which log page it is.
         //
         // Section 4.4.3 of the specification, "UUID for DSSD Specific
@@ -451,9 +450,7 @@ impl SmartLog {
         // Identifiers used in this specification access the functionality
         // defined in this specification (i.e., do not access other vendor
         // specific functionality that may use the same vendor specific
-        // identifiers)." `Controller::get_ocp_smart_log_page` does not name
-        // that UUID in its request, and `parse` can't tell how `buf` was
-        // requested.
+        // identifiers)."
         let guid = u128::from_le_bytes(osh_guid);
         if guid != SMART_LOG_GUID {
             return Err(SmartLogError::UnexpectedGuid { found: guid });
@@ -467,9 +464,8 @@ impl SmartLog {
 
         let user_blocks =
             NormalizedCount { raw: le_uint(bunb_raw), normalized: bunb_norm };
-        // TODO(human): rewrite by hand.
         // SMART-4: "A value of FFFF_FFFF_FFFF_FFFFh indicates that the Bad
-        // User NAND block count field above represents all blocks on the
+        // User NAND block count field ... represents all blocks on the
         // device and Bad System NAND block count field is invalid."
         let bad_nand_blocks = if bsnb_raw == [0xff; 6] && bsnb_norm == 0xffff {
             BadNandBlocks::Combined(user_blocks)
@@ -605,7 +601,6 @@ impl SmartLog {
 }
 
 impl<'a> Controller<'a> {
-    // TODO(human): rewrite by hand.
     /// Returns the controller's OCP SMART / Health Information Extended log
     /// page. Only controllers that list `ocp/smart` in
     /// [`Controller::log_page_discovery`] support it.
