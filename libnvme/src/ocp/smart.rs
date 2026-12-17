@@ -436,21 +436,12 @@ impl SmartLog {
             osh_guid,
         } = log;
 
-        // The specification does not ask a host to check the Log Page
-        // GUID. We check it because log identifier C0h is vendor specific,
-        // and a device that does not implement this specification can
-        // return a different log page for it, as the SN840 does with its
-        // EOL log page (which, to be clear, uses the same log page identifier
-        // as this OCP log page). The GUID is the only field of the log that
-        // identifies which log page it is.
-        //
-        // Section 4.4.3 of the specification, "UUID for DSSD Specific
-        // Information", defines a UUID for a host to name in a request "to
-        // ensure that the vendor specific Log Identifiers and Feature
-        // Identifiers used in this specification access the functionality
-        // defined in this specification (i.e., do not access other vendor
-        // specific functionality that may use the same vendor specific
-        // identifiers)."
+        // We check the log page GUID because log identifier C0h is
+        // vendor-specific, and a device that does not implement this
+        // specification can return a different log page for it, as the SN840
+        // does with its EOL log page (which, to be clear, uses the same log
+        // page identifier as this OCP log page). The GUID is the only field of
+        // the log that disambiguates which log page it is.
         let guid = u128::from_le_bytes(osh_guid);
         if guid != SMART_LOG_GUID {
             return Err(SmartLogError::UnexpectedGuid { found: guid });
