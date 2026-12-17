@@ -95,7 +95,7 @@ pub struct SmartLog {
     /// ready to be written (SMART-17).
     pub free_blocks_percent: u8,
     /// A percentage indicator of capacitor health, used for power loss
-    /// prevention (SMART-19).
+    /// protection (SMART-19).
     ///
     /// According to the spec, 1% is the "Minimum hold up energy needed to
     /// shutdown reliably". Okay, great, so what do other values mean? Good
@@ -105,11 +105,19 @@ pub struct SmartLog {
     ///
     /// `None` if the device reports that it has no power loss protection.
     pub capacitor_health_percent: Option<u16>,
-    // TODO(human): rewrite by hand.
-    /// NVMe Base Specification errata revision that the device implements
-    /// backwards incompatible changes from, or `None` for none (SMART-20).
-    /// Version 2.0 of the specification instead defines it as the errata
-    /// revision that the device conforms to.
+    /// The NVMe base spec errata revision implemented by the device (SMART-20).
+    ///
+    /// Corrections are assigned to letters (e.g., 2.0a, 2.0b, 2.0c, etc). Those
+    /// are the "errata revisions". Conceptually this is basically an extension
+    /// of the version.
+    ///
+    /// In reality, most errata only clarify text, but they can actually cause
+    /// behavior changes which are backwards-incompatible. Since OCP
+    /// specification version 2.5, this has been clarified to be the "most
+    /// recent ... revision ... the device has implemented backwards
+    /// incompatible changes from".
+    ///
+    /// `None` means that no backward incompatible changes have been adopted.
     pub nvme_base_errata: VersionGated<Option<char>, 2, 0>,
     /// The same as `nvme_base_errata`, but for the NVM Command Set
     /// Specification (SMART-32).
