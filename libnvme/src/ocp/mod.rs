@@ -8,7 +8,7 @@
 mod smart;
 
 pub use smart::{
-    DssdVersion, NormalizedCount, SmartLog, SmartLogError,
+    BadNandBlocks, DssdVersion, NormalizedCount, SmartLog, SmartLogError,
     ThermalThrottlingStatus,
 };
 

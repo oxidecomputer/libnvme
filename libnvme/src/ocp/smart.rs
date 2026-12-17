@@ -54,16 +54,8 @@ pub struct SmartLog {
     /// Bytes read from the media (SMART-2).
     #[cfg_attr(feature = "serde", serde(with = "u128_string"))]
     pub physical_media_read_bytes: u128,
-    /// User NAND blocks that have been retired, normalized to the
-    /// percentage of user spare blocks still available (SMART-3).
-    pub bad_user_nand_blocks: NormalizedCount,
-    // TODO(human): rewrite by hand.
-    /// System NAND blocks that have been retired, normalized to the
-    /// percentage of system spare blocks still available (SMART-4).
-    ///
-    /// `None` if the device reports this count as invalid, which means that
-    /// `bad_user_nand_blocks` counts all of the device's blocks.
-    pub bad_system_nand_blocks: Option<NormalizedCount>,
+    /// NAND blocks that have been retired (SMART-3 and SMART-4).
+    pub bad_nand_blocks: BadNandBlocks,
     /// Times that XOR was invoked to recover data in NAND (SMART-5).
     pub xor_recovery_count: u64,
     /// NAND reads that read retries, ECC, and XOR could not correct
@@ -211,6 +203,28 @@ pub struct SmartLog {
 pub struct NormalizedCount {
     pub raw: u64,
     pub normalized: u16,
+}
+
+/// The NAND blocks that a device has retired (SMART-3 and SMART-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
+pub enum BadNandBlocks {
+    /// The device counts its user blocks and its system blocks separately.
+    Separate {
+        /// User blocks, normalized to the percentage of user spare blocks
+        /// still available.
+        user: NormalizedCount,
+        /// System blocks, normalized to the percentage of system spare
+        /// blocks still available.
+        system: NormalizedCount,
+    },
+    /// The device reports one count for all of its blocks.
+    Combined(NormalizedCount),
 }
 
 /// The current thermal throttling status (SMART-12).
@@ -437,19 +451,23 @@ impl SmartLog {
             });
         };
 
+        let user_blocks =
+            NormalizedCount { raw: le_uint(bunb_raw), normalized: bunb_norm };
         // TODO(human): rewrite by hand.
         // SMART-4: "A value of FFFF_FFFF_FFFF_FFFFh indicates that the Bad
         // User NAND block count field above represents all blocks on the
         // device and Bad System NAND block count field is invalid."
-        let bad_system_nand_blocks =
-            if bsnb_raw == [0xff; 6] && bsnb_norm == 0xffff {
-                None
-            } else {
-                Some(NormalizedCount {
+        let bad_nand_blocks = if bsnb_raw == [0xff; 6] && bsnb_norm == 0xffff {
+            BadNandBlocks::Combined(user_blocks)
+        } else {
+            BadNandBlocks::Separate {
+                user: user_blocks,
+                system: NormalizedCount {
                     raw: le_uint(bsnb_raw),
                     normalized: bsnb_norm,
-                })
-            };
+                },
+            }
+        };
 
         // SMART-19: "If no PLP protection is present a value of FFFFh shall
         // be reported."
@@ -462,11 +480,7 @@ impl SmartLog {
             log_page_version: osh_vers,
             physical_media_written_bytes: u128::from_le_bytes(osh_pmed_write),
             physical_media_read_bytes: u128::from_le_bytes(osh_pmed_read),
-            bad_user_nand_blocks: NormalizedCount {
-                raw: le_uint(bunb_raw),
-                normalized: bunb_norm,
-            },
-            bad_system_nand_blocks,
+            bad_nand_blocks,
             xor_recovery_count: osh_xor_rec,
             uncorrectable_read_error_count: osh_read_unrec,
             soft_ecc_error_count: osh_soft_ecc_err,
@@ -646,14 +660,10 @@ mod tests {
                 log_page_version: 3,
                 physical_media_written_bytes: 0x0005_9960_9714_b000,
                 physical_media_read_bytes: 0x0002_66c3_127a_9000,
-                bad_user_nand_blocks: NormalizedCount {
-                    raw: 0,
-                    normalized: 100
+                bad_nand_blocks: BadNandBlocks::Separate {
+                    user: NormalizedCount { raw: 0, normalized: 100 },
+                    system: NormalizedCount { raw: 0, normalized: 100 },
                 },
-                bad_system_nand_blocks: Some(NormalizedCount {
-                    raw: 0,
-                    normalized: 100
-                }),
                 xor_recovery_count: 0,
                 uncorrectable_read_error_count: 0,
                 soft_ecc_error_count: 0,
@@ -782,11 +792,10 @@ mod tests {
             log_page_version: 6,
             physical_media_written_bytes: 1,
             physical_media_read_bytes: 2,
-            bad_user_nand_blocks: NormalizedCount { raw: 3, normalized: 4 },
-            bad_system_nand_blocks: Some(NormalizedCount {
-                raw: 5,
-                normalized: 6,
-            }),
+            bad_nand_blocks: BadNandBlocks::Separate {
+                user: NormalizedCount { raw: 3, normalized: 4 },
+                system: NormalizedCount { raw: 5, normalized: 6 },
+            },
             xor_recovery_count: 7,
             uncorrectable_read_error_count: 8,
             soft_ecc_error_count: 9,
@@ -958,12 +967,11 @@ mod tests {
 
         let log = SmartLog::parse(&bytes).unwrap();
         assert_eq!(
-            log.bad_user_nand_blocks,
-            NormalizedCount { raw: 1, normalized: 2 }
-        );
-        assert_eq!(
-            log.bad_system_nand_blocks,
-            Some(NormalizedCount { raw: 3, normalized: 4 })
+            log.bad_nand_blocks,
+            BadNandBlocks::Separate {
+                user: NormalizedCount { raw: 1, normalized: 2 },
+                system: NormalizedCount { raw: 3, normalized: 4 },
+            }
         );
         assert_eq!(log.end_to_end_detected_errors, 5);
         assert_eq!(log.end_to_end_corrected_errors, 6);
@@ -1094,12 +1102,15 @@ mod tests {
     }
 
     #[test]
-    fn invalid_bad_system_nand_block_count_is_none() {
+    fn invalid_bad_system_nand_block_count_is_combined() {
         let mut log = fake_log(6);
         log.osh_bsnb.bsnb_raw = [0xff; 6];
         log.osh_bsnb.bsnb_norm = 0xffff;
         let log = SmartLog::parse(log.as_bytes()).unwrap();
-        assert_eq!(log.bad_system_nand_blocks, None);
+        assert_eq!(
+            log.bad_nand_blocks,
+            BadNandBlocks::Combined(NormalizedCount { raw: 3, normalized: 4 })
+        );
     }
 
     #[test]
