@@ -2,7 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// TODO(human): rewrite by hand.
 //! The OCP Error Recovery log page (`ocp/errrec`, log identifier C1h).
 //!
 //! This module references the OCP specification, which itself uses
@@ -11,9 +10,9 @@
 //!
 //! Versions of the specification before 2.7 call the condition that this log
 //! describes a "panic", and later versions call it an "error". This module
-//! calls it a panic, as illumos does.
+//! calls it a panic to be consistent with the terminology used by illumos.
 
-use std::mem;
+use std::{fmt, mem, num::NonZeroU64};
 
 use libnvme_sys::ocp::{
     ocp_errrec_dra_t, ocp_errrec_pra_t, ocp_vul_errrec_t,
@@ -37,15 +36,12 @@ use crate::{
 
 const ERROR_RECOVERY_LOG_LEN: usize = mem::size_of::<ocp_vul_errrec_t>();
 
-// TODO(human): rewrite by hand.
 /// The Log Page GUID.
 /// A device reports it in little-endian byte order.
 ///
-/// EREC-12 defines this field. That requirement says of the Log Page GUID
-/// field: "Shall be set to 5A1983BA3DFD4DABAE3430FE2131D944h."
+/// EREC-12 defines this field.
 const ERROR_RECOVERY_LOG_GUID: u128 = 0x5A1983BA_3DFD4DAB_AE3430FE_2131D944;
 
-// TODO(human): rewrite by hand.
 /// The Error Recovery log page.
 ///
 /// This corresponds with illumos: `ocp_vul_errrec_t` in `sys/nvme/ocp.h`
@@ -54,7 +50,7 @@ const ERROR_RECOVERY_LOG_GUID: u128 = 0x5A1983BA_3DFD4DAB_AE3430FE_2131D944;
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct ErrorRecoveryLog {
     /// Log Page Version, which says which version of the specification
-    /// defines the layout that the log uses (EREC-11).
+    /// the log uses (EREC-11).
     pub log_page_version: u16,
     /// Time that the host should wait for the device to finish handling a
     /// panic, in milliseconds (EREC-1).
@@ -66,7 +62,7 @@ pub struct ErrorRecoveryLog {
     pub device_recovery_action_1: DeviceRecoveryActions,
     /// Identifier of the panic that the device encountered, or `None` if
     /// the device reports no panic (EREC-4).
-    pub panic_id: Option<u64>,
+    pub panic_id: Option<PanicId>,
     /// Ways that the device can notify the host of a panic (EREC-5).
     pub device_capabilities: DeviceCapabilities,
     /// Resets that the host may need to perform after the action in
@@ -78,30 +74,55 @@ pub struct ErrorRecoveryLog {
     /// Number of panics that the device has encountered over its lifetime,
     /// which stops counting at 255 (EREC-16).
     pub panic_count: VersionGated<u8, 2, 5>,
-    // TODO(human): rewrite by hand.
     /// Identifiers of the four most recent panics before the one in
     /// `panic_id`, newest first, each `None` if the device reports zero
     /// (EREC-17).
-    pub previous_panic_ids: VersionGated<[Option<u64>; 4], 2, 5>,
+    pub previous_panic_ids: VersionGated<[Option<PanicId>; 4], 2, 5>,
 }
 
 /// The resets that a Panic Reset Action field (EREC-2) or a Device Recovery
 /// Action 2 field (EREC-14) lists.
+///
+/// These are advisory for the host, indicating one or more suggested
+/// next steps to be taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct ResetActions {
     /// NVMe Controller Reset.
+    ///
+    /// Requirement NVMeR-2 of the OCP specification identifies this reset as
+    /// "CC.EN cleared to 0b", where CC.EN is the Enable bit of the Controller
+    /// Configuration register. The NVM Express Base Specification says of that
+    /// bit: "When this bit transitions from '1' to '0', the controller is
+    /// reset (i.e., a Controller Reset). That reset deletes all I/O Submission
+    /// Queues and I/O Completion Queues, resets the Admin Submission Queue and
+    /// Completion Queue, and brings the hardware to an idle state."
     pub controller_reset: bool,
     /// NVM Subsystem Reset.
+    ///
+    /// The NVM Express Base Specification says of the NVM Subsystem Reset
+    /// Control field of the NVM Subsystem Reset register: "A write of the
+    /// value 4E564D65h ("NVMe") to this field initiates an NVM Subsystem
+    /// Reset." It also says: "When an NVM Subsystem Reset occurs, the entire
+    /// NVM subsystem is reset."
     pub subsystem_reset: bool,
     /// PCIe Function Level Reset.
+    ///
+    /// The NVMe over PCIe Transport Specification says of the Initiate
+    /// Function Level Reset bit of the PCI Express Device Control register:
+    /// "A write of '1' initiates Function Level Reset to the Function."
     pub pcie_function_level_reset: bool,
-    /// Assertion of the PCIe PERST# signal.
+    /// Toggling of the PCIe PERST# signal.
+    ///
+    /// Requirement PCI-5 of the OCP specification says: "The device shall
+    /// perform a fundamental reset when PERST# is toggled, and main power has
+    /// not been removed even if firmware is hung."
     pub perst: bool,
     /// Main power cycle.
     pub power_cycle: bool,
-    /// PCIe Conventional Hot Reset.
+    /// PCIe Conventional Hot Reset, which the PCI Express Base Specification
+    /// defines.
     pub pcie_hot_reset: bool,
 }
 
@@ -121,13 +142,16 @@ impl ResetActions {
     }
 }
 
-/// The actions that the Device Recovery Action 1 field of the log requires
-/// (EREC-3).
+/// Actions for `device_recovery_action_1` of the log (EREC-3).
+///
+/// Since version 2.5 of the specification, EREC-3 says that the device
+/// "shall not set more than one bit to one in this field". Version 2.0 has
+/// no such rule, and this type does not enforce it, so more than one action
+/// can be set here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct DeviceRecoveryActions {
-    // TODO(human): rewrite by hand.
     /// No action is required.
     ///
     /// This can be `false` with every other action also unset. The SN861
@@ -178,6 +202,31 @@ pub struct DeviceCapabilities {
     pub panic_cfs_supported: bool,
 }
 
+/// Identifier of a panic condition (EREC-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
+pub struct PanicId(pub NonZeroU64);
+
+impl PanicId {
+    /// The panic that EREC-4 describes as "caused by flush failures or data
+    /// loss during power loss handling".
+    pub const POWER_LOSS_HANDLING_FAILURE: Self =
+        Self(NonZeroU64::new(1).unwrap());
+
+    /// Returns the identifier in a Panic ID field, or `None` if the field is
+    /// zero, of which EREC-4 says: "A value of zero indicates no panic."
+    pub fn new(id: u64) -> Option<Self> {
+        NonZeroU64::new(id).map(Self)
+    }
+}
+
+impl fmt::Display for PanicId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#018x}", self.0)
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ErrorRecoveryLogError {
     #[error(transparent)]
@@ -202,7 +251,6 @@ pub enum ErrorRecoveryLogError {
     UnsupportedVersion { version: u16 },
 }
 
-// TODO(human): rewrite by hand.
 /// Returns the earliest version of the specification that defines the
 /// layout of a log with this Log Page Version (EREC-11), or `None` if this
 /// module does not decode that layout.
@@ -212,6 +260,9 @@ fn spec_version(log_page_version: u16) -> Option<OcpVersion> {
         0 => None,
         // TODO: Decode the layout of version 1.0 of the specification, in
         // which Device Recovery Action is an enumerated value.
+        //
+        // (Admittedly we can punt on this; I don't think any of our existing
+        // disks use this version, and we're unlikely to add any)
         1 => None,
         2 => Some(OcpVersion { major: 2, minor: 0 }),
         // Versions 2.5, 2.6 and 2.7 of the specification all use this.
@@ -223,18 +274,8 @@ fn spec_version(log_page_version: u16) -> Option<OcpVersion> {
     }
 }
 
-/// Returns a Panic ID, or `None` for zero, of which EREC-4 says: "A value of
-/// zero indicates no panic."
-fn panic_id(id: u64) -> Option<u64> {
-    match id {
-        0 => None,
-        id => Some(id),
-    }
-}
-
 impl ErrorRecoveryLog {
-    // TODO(human): rewrite by hand.
-    /// Returns the decoded form of a raw Error Recovery log page.
+    /// Returns an Error Recovery log page.
     ///
     /// Returns an error if `buf` is not the size of the log page, if its
     /// Log Page GUID does not match the hard-coded expected value, or if its
@@ -308,7 +349,7 @@ impl ErrorRecoveryLog {
                     dra & OCP_LOG_ERRREC_F_DRA_DATALOSS != 0,
                 ),
             },
-            panic_id: panic_id(oer_panic_id),
+            panic_id: PanicId::new(oer_panic_id),
             device_capabilities: DeviceCapabilities {
                 panic_aen_supported: oer_devcap & OCP_LOG_ERRREC_F_DEVCAP_AEN
                     != 0,
@@ -320,14 +361,13 @@ impl ErrorRecoveryLog {
             panic_count: VersionGated::new(version, oer_npanic),
             previous_panic_ids: VersionGated::new(
                 version,
-                oer_old_panics.map(panic_id),
+                oer_old_panics.map(PanicId::new),
             ),
         })
     }
 }
 
 impl<'a> Controller<'a> {
-    // TODO(human): rewrite by hand.
     /// Returns the controller's OCP Error Recovery log page. Only
     /// controllers that list `ocp/errrec` in
     /// [`Controller::log_page_discovery`] support it.
@@ -494,7 +534,7 @@ mod tests {
                 sanitize: false,
                 user_data_loss: Supported(true),
             },
-            panic_id: Some(0x1112_1314_1516_1718),
+            panic_id: PanicId::new(0x1112_1314_1516_1718),
             device_capabilities: DeviceCapabilities {
                 panic_aen_supported: false,
                 panic_cfs_supported: true,
@@ -507,10 +547,10 @@ mod tests {
             device_recovery_action_2_timeout_secs: 0x61,
             panic_count: Supported(0x71),
             previous_panic_ids: Supported([
-                Some(0x8182_8384_8586_8788),
-                Some(0x9192_9394_9596_9798),
-                Some(0xa1a2_a3a4_a5a6_a7a8),
-                Some(0xb1b2_b3b4_b5b6_b7b8),
+                PanicId::new(0x8182_8384_8586_8788),
+                PanicId::new(0x9192_9394_9596_9798),
+                PanicId::new(0xa1a2_a3a4_a5a6_a7a8),
+                PanicId::new(0xb1b2_b3b4_b5b6_b7b8),
             ]),
         }
     }
@@ -745,7 +785,15 @@ mod tests {
         assert_eq!(log.panic_id, None);
         assert_eq!(
             log.previous_panic_ids,
-            Supported([None, Some(0x01), None, None])
+            Supported([None, PanicId::new(0x01), None, None])
+        );
+    }
+
+    #[test]
+    fn panic_id_displays_as_hex() {
+        assert_eq!(
+            PanicId::POWER_LOSS_HANDLING_FAILURE.to_string(),
+            "0x0000000000000001"
         );
     }
 

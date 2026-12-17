@@ -10,7 +10,7 @@ mod smart;
 
 pub use error_recovery::{
     DeviceCapabilities, DeviceRecoveryActions, ErrorRecoveryLog,
-    ErrorRecoveryLogError, ResetActions, VendorSpecificCommand,
+    ErrorRecoveryLogError, PanicId, ResetActions, VendorSpecificCommand,
 };
 pub use smart::{
     BadNandBlocks, DssdVersion, NormalizedCount, SmartLog, SmartLogError,
