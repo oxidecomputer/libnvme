@@ -2,14 +2,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::{borrow::Cow, ffi::CStr, marker::PhantomData};
+use std::{borrow::Cow, ffi::CStr, fmt, marker::PhantomData};
 
 use libnvme_sys::nvme::*;
 use thiserror::Error;
 
 use crate::{
     error::{InternalError, LibraryError},
+    identify::IdVwc,
     lba::LbaFormat,
+    temperature::Temperature,
     util::FfiPtr,
 };
 
@@ -72,6 +74,21 @@ pub(crate) struct ControllerInfoIdentify<'a> {
     _phantom: PhantomData<&'a ControllerInfo>,
 }
 
+/// An NVMe specification version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(test, derive(test_strategy::Arbitrary))]
+pub struct NvmeVersion {
+    pub major: u16,
+    pub minor: u16,
+}
+
+impl fmt::Display for NvmeVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
 pub struct ControllerInfo(*mut nvme_ctrl_info_t);
 
 impl FfiPtr for ControllerInfo {
@@ -116,6 +133,33 @@ impl ControllerInfo {
         unsafe {
             CStr::from_ptr(nvme_ctrl_info_fwrev(self.0)).to_string_lossy()
         }
+    }
+
+    /// The NVMe version the controller implements.
+    pub fn version(&self) -> NvmeVersion {
+        let vers = unsafe { &*nvme_ctrl_info_version(self.0) };
+        NvmeVersion { major: vers.v_major, minor: vers.v_minor }
+    }
+
+    /// Whether the controller has a volatile write cache.
+    pub fn volatile_write_cache_present(&self) -> bool {
+        let identify = self.get_controller_info_identify();
+        let vwc = IdVwc::from_bits(unsafe { (*identify.inner).id_vwc });
+        vwc.vwc_present() != 0
+    }
+
+    /// Warning Composite Temperature Threshold, or `None` if the controller
+    /// does not report one (1.2).
+    pub fn warning_composite_temp(&self) -> Option<Temperature> {
+        let identify = self.get_controller_info_identify();
+        Temperature::from_kelvin(unsafe { (*identify.inner).ap_wctemp })
+    }
+
+    /// Critical Composite Temperature Threshold, or `None` if the controller
+    /// does not report one (1.2).
+    pub fn critical_composite_temp(&self) -> Option<Temperature> {
+        let identify = self.get_controller_info_identify();
+        Temperature::from_kelvin(unsafe { (*identify.inner).ap_cctemp })
     }
 
     pub fn num_namespaces(&self) -> u32 {
@@ -169,5 +213,30 @@ impl LibraryError for ControllerInfo {
             code: NvmeInfoErrorCode::from_raw(raw),
             error: internal,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_ordering() {
+        let v = |major, minor| NvmeVersion { major, minor };
+        assert!(v(1, 10) > v(1, 4));
+        assert!(v(2, 0) > v(1, 4));
+        assert!(v(1, 4) >= v(1, 4));
+    }
+
+    #[test]
+    fn version_display() {
+        let version = NvmeVersion { major: 1, minor: 3 };
+        assert_eq!(version.to_string(), "1.3");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test_strategy::proptest]
+    fn serde_round_trip(version: NvmeVersion) {
+        crate::util::assert_serde_round_trip(&version);
     }
 }

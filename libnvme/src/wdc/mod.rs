@@ -2,6 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+//! WDC devices.
+//!
+//! APIs in this module are common to all WDC NVMe devices. APIs specific
+//! to a particular model of device are provided by submodules named for
+//! that device.
+
+mod devmgmt;
+pub mod sn840;
+
 use std::ops::Deref;
 
 use crate::{
@@ -10,6 +19,11 @@ use crate::{
 };
 
 use libnvme_sys::nvme::{nvme_wdc_resize_get, nvme_wdc_resize_set};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum WdcLogPage {
+    Sn840(sn840::Sn840LogPage),
+}
 
 impl<'a> WriteLockedController<'a> {
     pub fn wdc_resize_set(&self, size: u32) -> Result<(), NvmeControllerError> {
