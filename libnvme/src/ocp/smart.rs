@@ -346,7 +346,11 @@ fn errata(revision: u8) -> Option<char> {
 
 /// Returns the text of an ASCII field, without its trailing spaces and NULs.
 fn ascii(field: &[u8]) -> String {
-    String::from_utf8_lossy(field).trim_end_matches([' ', '\0']).to_string()
+    let mut text = field;
+    while text.ends_with(b" ") || text.ends_with(b"\0") {
+        text = &text[..text.len() - 1];
+    }
+    String::from_utf8_lossy(text).into_owned()
 }
 
 /// Returns the text of an ASCII field, or `None` if the field is cleared to
