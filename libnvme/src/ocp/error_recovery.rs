@@ -241,8 +241,7 @@ pub enum ErrorRecoveryLogError {
          should have {ERROR_RECOVERY_LOG_GUID:032X}h"
     )]
     UnexpectedGuid {
-        /// The GUID that the log holds, read as the specification writes
-        /// GUIDs.
+        /// The GUID reported by the device.
         found: u128,
     },
     #[error(
