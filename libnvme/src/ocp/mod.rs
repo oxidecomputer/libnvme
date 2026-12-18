@@ -5,10 +5,15 @@
 //! Log pages defined by the Open Compute Project (OCP) Datacenter NVMe SSD
 //! Specification.
 
+mod error_recovery;
 mod smart;
 
 use std::{cmp::Ordering, fmt};
 
+pub use error_recovery::{
+    DeviceCapabilities, DeviceRecoveryActions, ErrorRecoveryLog,
+    ErrorRecoveryLogError, PanicId, ResetActions, VendorSpecificCommand,
+};
 pub use smart::{
     BadNandBlocks, DssdVersion, NormalizedCount, SmartLog, SmartLogError,
     ThermalThrottlingStatus,
@@ -17,6 +22,7 @@ pub use smart::{
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum OcpLogPage {
     Smart,
+    ErrorRecovery,
 }
 
 /// A version of the OCP Datacenter NVMe SSD Specification.

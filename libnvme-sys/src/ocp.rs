@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use std::ffi::c_uint;
+
 /// `osh_bunb` of [`ocp_vul_smart_t`], which is an anonymous struct in C.
 #[repr(C, packed)]
 #[derive(Debug, Copy, Clone)]
@@ -203,3 +205,60 @@ pub struct ocp_vul_smart_t {
 }
 
 const _: () = assert!(std::mem::size_of::<ocp_vul_smart_t>() == 512);
+
+/// OCP Error Recovery log page (`ocp/errrec`), from `sys/nvme/ocp.h`.
+#[repr(C, packed)]
+#[derive(Debug, Copy, Clone)]
+#[cfg_attr(
+    feature = "zerocopy",
+    derive(zerocopy::FromBytes, zerocopy::IntoBytes, zerocopy::Immutable)
+)]
+pub struct ocp_vul_errrec_t {
+    pub oer_prwt: u16,
+    pub oer_pra: u8,
+    pub oer_dra: u8,
+    pub oer_panic_id: u64,
+    pub oer_devcap: u32,
+    pub oer_vsr_opcode: u8,
+    pub oer_rsvd17: [u8; 3],
+    pub oer_vsr_cdw12: u32,
+    pub oer_vsr_cdw13: u32,
+    // Added in OCP 2.0
+    pub oer_vsr_to: u8,
+    pub oer_dra2: u8,
+    pub oer_dra2_to: u8,
+    // Added in OCP 2.5
+    pub oer_npanic: u8,
+    pub oer_old_panics: [u64; 4],
+    // Added in OCP 1.0
+    pub oer_rsvd54: [u8; 430],
+    pub oer_vers: u16,
+    pub oer_guid: [u8; 16],
+}
+
+const _: () = assert!(std::mem::size_of::<ocp_vul_errrec_t>() == 512);
+
+pub const OCP_LOG_ERRREC_F_PRA_CTRL: ocp_errrec_pra_t = 1 << 0;
+pub const OCP_LOG_ERRREC_F_PRA_SUBSYS: ocp_errrec_pra_t = 1 << 1;
+pub const OCP_LOG_ERRREC_F_PRA_FLR: ocp_errrec_pra_t = 1 << 2;
+pub const OCP_LOG_ERRREC_F_PRA_PERST: ocp_errrec_pra_t = 1 << 3;
+pub const OCP_LOG_ERRREC_F_PRA_POWER: ocp_errrec_pra_t = 1 << 4;
+pub const OCP_LOG_ERRREC_F_PRA_HOT: ocp_errrec_pra_t = 1 << 5;
+/// Bits of `oer_pra` of [`ocp_vul_errrec_t`].
+pub type ocp_errrec_pra_t = c_uint;
+
+pub const OCP_LOG_ERRREC_F_DRA_NONE: ocp_errrec_dra_t = 1 << 0;
+pub const OCP_LOG_ERRREC_F_DRA_FMT: ocp_errrec_dra_t = 1 << 1;
+pub const OCP_LOG_ERRREC_F_DRA_VSC: ocp_errrec_dra_t = 1 << 2;
+pub const OCP_LOG_ERRREC_F_DRA_VAR: ocp_errrec_dra_t = 1 << 3;
+pub const OCP_LOG_ERRREC_F_DRA_REPLACE: ocp_errrec_dra_t = 1 << 4;
+pub const OCP_LOG_ERRREC_F_DRA_SANITIZE: ocp_errrec_dra_t = 1 << 5;
+// Added in OCP 2.5
+pub const OCP_LOG_ERRREC_F_DRA_DATALOSS: ocp_errrec_dra_t = 1 << 6;
+/// Bits of `oer_dra` of [`ocp_vul_errrec_t`].
+pub type ocp_errrec_dra_t = c_uint;
+
+pub const OCP_LOG_ERRREC_F_DEVCAP_AEN: ocp_errrec_devcap_t = 1 << 0;
+pub const OCP_LOG_ERRREC_F_DEVCAP_CFS: ocp_errrec_devcap_t = 1 << 1;
+/// Bits of `oer_devcap` of [`ocp_vul_errrec_t`].
+pub type ocp_errrec_devcap_t = c_uint;
