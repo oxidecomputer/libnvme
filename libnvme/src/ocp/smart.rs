@@ -300,8 +300,7 @@ pub enum SmartLogError {
          {SMART_LOG_GUID:032X}h"
     )]
     UnexpectedGuid {
-        /// The GUID that the log holds, read as the specification writes
-        /// GUIDs.
+        /// The GUID reported by the device.
         found: u128,
     },
     #[error("OCP SMART log has unsupported log page version {version}")]
