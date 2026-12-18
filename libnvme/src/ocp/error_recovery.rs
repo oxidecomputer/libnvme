@@ -37,9 +37,11 @@ use crate::{
 const ERROR_RECOVERY_LOG_LEN: usize = mem::size_of::<ocp_vul_errrec_t>();
 
 /// The Log Page GUID.
-/// A device reports it in little-endian byte order.
 ///
-/// EREC-12 defines this field.
+/// This is defined by EREC-12.
+///
+/// A device reports this GUID, like other OCP log page GUIDs, in
+/// little-endian byte order.
 const ERROR_RECOVERY_LOG_GUID: u128 = 0x5A1983BA_3DFD4DAB_AE3430FE_2131D944;
 
 /// The Error Recovery log page.
@@ -89,17 +91,18 @@ pub struct ErrorRecoveryLog {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct ResetActions {
-    /// NVMe Controller Reset.
+    /// The device suggests an NVMe Controller Reset.
     ///
-    /// Requirement NVMeR-2 of the OCP specification identifies this reset as
-    /// "CC.EN cleared to 0b", where CC.EN is the Enable bit of the Controller
-    /// Configuration register. The NVM Express Base Specification says of that
-    /// bit: "When this bit transitions from '1' to '0', the controller is
-    /// reset (i.e., a Controller Reset). That reset deletes all I/O Submission
-    /// Queues and I/O Completion Queues, resets the Admin Submission Queue and
-    /// Completion Queue, and brings the hardware to an idle state."
+    /// The host performs that reset by clearing CC.EN, the Enable bit of the
+    /// Controller Configuration register. Requirement NVMeR-2 of the OCP
+    /// specification identifies the reset as "CC.EN cleared to 0b". The NVM
+    /// Express Base Specification says: "When [CC.EN] transitions from '1' to
+    /// '0', the controller is reset (i.e., a Controller Reset). That reset
+    /// deletes all I/O Submission Queues and I/O Completion Queues, resets the
+    /// Admin Submission Queue and Completion Queue, and brings the hardware to
+    /// an idle state."
     pub controller_reset: bool,
-    /// NVM Subsystem Reset.
+    /// The device suggests an NVM Subsystem Reset.
     ///
     /// The NVM Express Base Specification says of the NVM Subsystem Reset
     /// Control field of the NVM Subsystem Reset register: "A write of the
@@ -107,22 +110,22 @@ pub struct ResetActions {
     /// Reset." It also says: "When an NVM Subsystem Reset occurs, the entire
     /// NVM subsystem is reset."
     pub subsystem_reset: bool,
-    /// PCIe Function Level Reset.
+    /// The device suggests a PCIe Function Level Reset.
     ///
     /// The NVMe over PCIe Transport Specification says of the Initiate
     /// Function Level Reset bit of the PCI Express Device Control register:
     /// "A write of '1' initiates Function Level Reset to the Function."
     pub pcie_function_level_reset: bool,
-    /// Toggling of the PCIe PERST# signal.
+    /// The device suggests toggling the PCIe PERST# signal.
     ///
     /// Requirement PCI-5 of the OCP specification says: "The device shall
     /// perform a fundamental reset when PERST# is toggled, and main power has
     /// not been removed even if firmware is hung."
     pub perst: bool,
-    /// Main power cycle.
+    /// The device suggests a main power cycle.
     pub power_cycle: bool,
-    /// PCIe Conventional Hot Reset, which the PCI Express Base Specification
-    /// defines.
+    /// The device suggests a PCIe Conventional Hot Reset, which the PCI Express
+    /// Base Specification defines.
     pub pcie_hot_reset: bool,
 }
 
@@ -223,7 +226,11 @@ impl PanicId {
 
 impl fmt::Display for PanicId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:#018x}", self.0)
+        write!(f, "{:#018x}", self.0)?;
+        if *self == Self::POWER_LOSS_HANDLING_FAILURE {
+            f.write_str(" (power loss handling failure)")?;
+        }
+        Ok(())
     }
 }
 
@@ -660,6 +667,14 @@ mod tests {
             (1 << 3, ResetActions { perst: true, ..NO_RESETS }),
             (1 << 4, ResetActions { power_cycle: true, ..NO_RESETS }),
             (1 << 5, ResetActions { pcie_hot_reset: true, ..NO_RESETS }),
+            (
+                (1 << 0) | (1 << 5),
+                ResetActions {
+                    controller_reset: true,
+                    pcie_hot_reset: true,
+                    ..NO_RESETS
+                },
+            ),
         ];
         for (bits, expected) in cases {
             let mut panic_reset_action = empty_log(3);
@@ -720,6 +735,14 @@ mod tests {
                     ..NONE
                 },
             ),
+            (
+                (1 << 1) | (1 << 5),
+                DeviceRecoveryActions {
+                    format_nvm: true,
+                    sanitize: true,
+                    ..NONE
+                },
+            ),
         ];
         for (bits, expected) in cases {
             let mut log = empty_log(3);
@@ -756,6 +779,13 @@ mod tests {
                     panic_cfs_supported: true,
                 },
             ),
+            (
+                (1 << 0) | (1 << 1),
+                DeviceCapabilities {
+                    panic_aen_supported: true,
+                    panic_cfs_supported: true,
+                },
+            ),
         ];
         for (bits, expected) in cases {
             let mut log = empty_log(3);
@@ -789,10 +819,14 @@ mod tests {
     }
 
     #[test]
-    fn panic_id_displays_as_hex() {
+    fn panic_id_display_labels_power_loss_handling_failure() {
         assert_eq!(
             PanicId::POWER_LOSS_HANDLING_FAILURE.to_string(),
-            "0x0000000000000001"
+            "0x0000000000000001 (power loss handling failure)"
+        );
+        assert_eq!(
+            PanicId::new(0x1112_1314_1516_1718).unwrap().to_string(),
+            "0x1112131415161718"
         );
     }
 
