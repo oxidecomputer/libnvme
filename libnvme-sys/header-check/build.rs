@@ -74,6 +74,29 @@ const ID_STRUCTS: &[&str] = &[
 /// Fields of `nvme_health_log_t` that are a struct in C but an integer here.
 const HEALTH_STRUCTS: &[&str] = &["hl_crit_warn", "hl_ecgcws", "hl_ipm"];
 
+/// A field whose type is an anonymous struct in C, which `libnvme-sys` has
+/// to give a name.
+struct AnonStruct {
+    /// The field's name, which is the same in C and in Rust.
+    field: &'static str,
+    /// The name that `libnvme-sys` gives the field's type.
+    rust_type: &'static str,
+}
+
+/// The fields of `ocp_vul_smart_t` that are anonymous structs in C.
+const OCP_SMART_ANON_STRUCTS: &[AnonStruct] = &[
+    AnonStruct { field: "osh_bunb", rust_type: "ocp_vul_smart_bunb" },
+    AnonStruct { field: "osh_bsnb", rust_type: "ocp_vul_smart_bsnb" },
+    AnonStruct { field: "osh_e2e", rust_type: "ocp_vul_smart_e2e" },
+    AnonStruct { field: "osh_udec", rust_type: "ocp_vul_smart_udec" },
+    AnonStruct { field: "osh_therm", rust_type: "ocp_vul_smart_therm" },
+    AnonStruct { field: "osh_dssd", rust_type: "ocp_vul_smart_dssd" },
+    AnonStruct { field: "osh_sapfc", rust_type: "ocp_vul_smart_sapfc" },
+    AnonStruct { field: "osh_saurc", rust_type: "ocp_vul_smart_saurc" },
+    AnonStruct { field: "osh_saefc", rust_type: "ocp_vul_smart_saefc" },
+    AnonStruct { field: "osh_diubnb", rust_type: "ocp_vul_smart_diubnb" },
+];
+
 /// Fields of `nvme_idctl_psd_t` that are one or more bitfields in C.
 const PSD_BITFIELDS: &[&str] = &[
     "psd_mps_nops_bits",
@@ -141,9 +164,13 @@ fn main() {
 
     cfg.header("libnvme.h");
     cfg.header("sys/nvme/wdc_sn840.h");
+    cfg.header("sys/nvme/ocp.h");
 
     cfg.skip_private(true);
-    cfg.skip_struct(|s| OPAQUE.contains(&s.ident()));
+    cfg.skip_struct(|s| {
+        OPAQUE.contains(&s.ident())
+            || OCP_SMART_ANON_STRUCTS.iter().any(|a| a.rust_type == s.ident())
+    });
     cfg.skip_alias(|t| {
         t.ident().strip_suffix("_t").is_some_and(|name| OPAQUE.contains(&name))
     });
@@ -166,6 +193,9 @@ fn main() {
     cfg.skip_struct_field_type(|s, f| match s.ident() {
         "nvme_identify_ctrl" => ID_STRUCTS.contains(&f.ident()),
         "nvme_health_log_t" => HEALTH_STRUCTS.contains(&f.ident()),
+        "ocp_vul_smart_t" => {
+            OCP_SMART_ANON_STRUCTS.iter().any(|a| a.field == f.ident())
+        }
         _ => false,
     });
 

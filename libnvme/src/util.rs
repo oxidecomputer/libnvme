@@ -8,6 +8,27 @@ pub(crate) trait FfiPtr: Sized {
     unsafe fn from_raw(ptr: Self::Ptr) -> Self;
 }
 
+/// Serializes a `u128` as a decimal string. serde can't carry a `u128`
+/// through `serde_json::Value` or a flattened or tagged container, and many
+/// JSON readers aren't exact above 2^53.
+#[cfg(feature = "serde")]
+pub(crate) mod u128_string {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        value: &u128,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(value)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<u128, D::Error> {
+        String::deserialize(deserializer)?.parse().map_err(D::Error::custom)
+    }
+}
+
 /// Asserts that `value` survives a round trip through JSON text,
 /// `serde_json::Value`, and bincode.
 #[cfg(all(test, feature = "serde"))]
