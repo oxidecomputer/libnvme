@@ -8,6 +8,8 @@
 mod error_recovery;
 mod smart;
 
+use std::{cmp::Ordering, fmt};
+
 pub use error_recovery::{
     DeviceCapabilities, DeviceRecoveryActions, ErrorRecoveryLog,
     ErrorRecoveryLogError, PanicId, ResetActions, VendorSpecificCommand,
@@ -24,12 +26,30 @@ pub(crate) enum OcpLogPage {
 }
 
 /// A version of the OCP Datacenter NVMe SSD Specification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 pub struct OcpVersion {
     pub major: u16,
     pub minor: u16,
+}
+
+impl Ord for OcpVersion {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.major.cmp(&other.major).then(self.minor.cmp(&other.minor))
+    }
+}
+
+impl PartialOrd for OcpVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl fmt::Display for OcpVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
 }
 
 /// A value from a field that version `MAJOR.MINOR` of the OCP specification
@@ -60,5 +80,27 @@ impl<T, const MAJOR: u16, const MINOR: u16> VersionGated<T, MAJOR, MINOR> {
         } else {
             Self::Unsupported
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn version(major: u16, minor: u16) -> OcpVersion {
+        OcpVersion { major, minor }
+    }
+
+    #[test]
+    fn versions_order_by_major_then_minor() {
+        assert!(version(1, 9) < version(2, 0));
+        assert!(version(2, 5) < version(2, 6));
+        assert!(version(2, 9) < version(2, 10));
+        assert_eq!(version(2, 5).cmp(&version(2, 5)), Ordering::Equal);
+    }
+
+    #[test]
+    fn version_displays_as_major_dot_minor() {
+        assert_eq!(version(2, 5).to_string(), "2.5");
     }
 }
